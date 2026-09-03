@@ -1,57 +1,38 @@
 # ColorOS Gallery Nomedia Guard
 
-让 ColorOS 相册（com.coloros.gallery3d）遵循 Android .nomedia 标准设计的 LSPosed / Xposed 模块（libxposed api102，纯 Java）。
+让 ColorOS 相册（`com.coloros.gallery3d`）遵循 Android `.nomedia` 标准，隐藏你不想在相册出现的媒体。
 
-## 背景
+## 功能清单
 
-Android 标准设计：在文件夹放一个空文件 `.nomedia` → 系统 MediaStore（媒体存储）扫描/查询时就排除该目录下的媒体文件，任何相册都不应显示。
+- **保护 .nomedia**：ColorOS 相册内置机制会偷偷删除/改名「DCIM、Download、微信、QQ 等保护名单目录」里的 `.nomedia`，导致你屏蔽失效。本模块阻断该机制，`.nomedia` 不再被相册破坏。
+- **自动隐藏已入库媒体**：对加 `.nomedia` 之前已被扫描进相册的旧图，模块在相册读取媒体库时自动过滤，**打开相册即不再显示**（不删文件、不删记录，移走 `.nomedia` 即恢复显示）。
 
-但 **ColorOS 相册内置了"防 .nomedia 屏蔽"机制 NomediaScanner**：它会维护一份"保护名单"目录（DCIM/Camera、Download、Pictures、微信/QQ/微博/Tencent/WhatsApp 等 39 项 + 祖先链），并定期把名单目录下的 `.nomedia` **自动改名 `nomedia_auto_rename_N`（或删除）**，随后调用 `MediaScannerConnection.scanFile` 强制系统重扫 → 文件重新进入 MediaStore → 相册照常显示该目录。
+## 使用说明
 
-## 功能
-
-模块阻断相册的 NomediaScanner 链路，使 `.nomedia` 不被相册破坏：
-
-| Hook 目标（com.coloros.gallery3d 进程内） | 动作 | 作用 |
-|---|---|---|
-| `MediaDBSyncDM#j()`（startNomediaCheckTask） | 短路 | 主入口：不启动 NomediaScanner |
-| `com.oplus.aiunit.vision.gyq#run()` | 短路 | 兜底：扫描任务体空转 |
-| `com.oplus.aiunit.vision.iyq#a(String,String,HashMap,HashMap)` | 恒返 false | 兜底：判定"无 .nomedia 需处理" |
-
-模块**不修改**系统媒体存储（MediaProvider 本来就是标准行为），只作用于相册进程，干净、卸载即恢复。
-
-> ⚠️ 使用提示：若文件在加 `.nomedia` 之前已入库（存量记录），Android 需重扫才会清理旧记录——装模块并放置 `.nomedia` 后建议**重启一次手机**（或清一次"媒体存储"缓存），之后持续生效。
+- **作用域**：仅 `com.coloros.gallery3d`（ColorOS 相册），不影响系统媒体库、不影响其它 App。
+- **无 UI / 无开关**：装好即生效，无需配置。
+- **建议**：放置 `.nomedia` 后重启一次手机，让系统媒体库完成重扫（此后持续生效）。
 
 ## 版本
 
-- 当前版本：`v1.0.0`（versionCode 1）
+- 当前版本：`v1.1.0`（versionCode 2）
 - Xposed API：api102（libxposed）
-- minSdk：26（Android 8.0）
-- targetSdk：37
+- minSdk 26（Android 8.0）/ targetSdk 37
 
 ## 安装
 
 1. 安装 [LSPosed](https://github.com/LSPosed/LSPosed)
-2. 安装本模块 APK（构建产物见 `dev-project/releases/`）
-3. 在 LSPosed 管理器中启用模块，勾选作用域 `com.coloros.gallery3d`
+2. 安装本模块 APK（见 Releases）
+3. LSPosed 中启用模块，勾选作用域 `com.coloros.gallery3d`
 4. 重启 ColorOS 相册（或重启手机）
 
-## 构建（Java/Gradle）
-
-> ⚠️ 规则：**功能开发/调试/优化默认只构建 Debug 版**（带日志，`BuildConfig.DEBUG=true`），
-> 只有明确要「正式版/发布」才构建 release 版。产物归档在 `dev-project/releases/`。
+## 构建
 
 ```bash
-./gradlew :app:assembleDebug   # 开发调试（推荐；产物 app/build/outputs/apk/debug/app-debug.apk）
-./build.sh                     # patch/minor/major 升版 + 构建正式版（仅用户明说才用）
+./gradlew :app:assembleDebug   # 开发调试（默认）
+./build.sh                     # patch/minor/major 升版 + 正式版（发布时才用）
 ```
 
-## 目录结构
+## 免责声明
 
-```
-app/src/main/java/com/vstory/hook/coloros/gallery3d/   # 源码（MainHook 入口 + Debug/HookLogger）
-app/src/main/resources/META-INF/xposed/                 # module.prop / java_init.list / scope.list
-app/src/main/AndroidManifest.xml                        # libxposed provider 声明
-app/libs/libxposed/                                     # libxposed api102 jar（本地）
-dev-project/                                            # 项目细节沉淀 + 脚本
-```
+模块纯本地 Hook，不含任何联网/上传逻辑，卸载即完全恢复。
