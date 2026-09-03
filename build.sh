@@ -1,21 +1,10 @@
 #!/bin/bash
-# SCRIPT_VERSION=1.0.0
-# ============================================================
-# ColorOS Gallery Nomedia Guard —— Java/Gradle 工程构建封装
-# 用法:
-#   ./build.sh                     # patch: versionCode+1, versionName 不变
-#   ./build.sh minor               # minor: 次版本+1, code+1
-#   ./build.sh major               # major: 主版本+1, code+1
-#   ./build.sh --no-bump           # 只构建不升版本
-# 产物: dev-project/releases/<MODULE_NAME>_<版本>(<码>)_release.apk
-# ============================================================
 set -euo pipefail
 cd "$(dirname "$0")"
 
 MODULE_NAME="ColorOSGalleryNomediaGuard"
 GRADLE_APP="app/build.gradle"
 
-# ---------- 读取当前版本 ----------
 get_ver() { grep -E "^[[:space:]]*versionName" "$GRADLE_APP" | head -1 | sed -E 's/.*"([^"]+)".*/\1/'; }
 get_code() { grep -E "^[[:space:]]*versionCode" "$GRADLE_APP" | head -1 | sed -E 's/.*= ([0-9]+).*/\1/'; }
 VER="$(get_ver)"; CODE="$(get_code)"
@@ -30,7 +19,6 @@ bump() {
     *) echo "❌ 未知模式: $mode (patch/minor/major)"; exit 1 ;;
   esac
   echo "版本: $old_ver($old_code) → $new_ver($new_code) [$mode]"
-  # 同步三处: app/build.gradle / gradle.properties / version.properties
   sed -i -E "s/^([[:space:]]*versionName = )\"[^\"]*\"/\1\"$new_ver\"/" "$GRADLE_APP"
   sed -i -E "s/^([[:space:]]*versionCode = )[0-9]+/\1$new_code/" "$GRADLE_APP"
   sed -i -E "s/^(project.module-app.versionName=).*/\1$new_ver/" gradle.properties
@@ -40,7 +28,6 @@ bump() {
   VER="$new_ver"; CODE="$new_code"
 }
 
-# 参数: patch|minor|major(默认 patch) | --no-bump|--skip-check(不升版本) | -q(静默)
 MODE="patch"; QUIET=""
 for a in "$@"; do
   case "$a" in
