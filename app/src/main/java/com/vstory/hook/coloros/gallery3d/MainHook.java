@@ -22,7 +22,7 @@ import io.github.libxposed.api.XposedModuleInterface;
  * <ol>
  *   <li>破坏链阻断（原有）：相册内置 NomediaScanner 会把"保护名单"目录里的 .nomedia
  *       自动改名/删除再重扫 → 本模块短路其入口/任务/判定，使 .nomedia 不被破坏；</li>
- *   <li>查询层过滤（v1 新增）：hook ContentResolver.query（相册进程），把"已入库但在含
+ *   <li>查询层过滤（v1.1）：hook ContentResolver.query（相册进程），把"已入库但在含
  *       .nomedia 目录下"的旧记录从返回 Cursor 剔除 → 打开相册即自动隐藏，不删文件不删记录。</li>
  * </ol>
  * 生命周期：onModuleLoaded → onPackageReady → installHooks
@@ -58,6 +58,7 @@ public class MainHook extends XposedModule implements HookLogger {
         mAppClassLoader = cl;
         log(INFO, TAG, "[pkg] onPackageReady, classLoader=" + (cl != null ? "non-null" : "NULL!"));
         installHooks(cl);
+        startHiddenIdIndexer(cl);
     }
 
     @Override
@@ -200,6 +201,43 @@ public class MainHook extends XposedModule implements HookLogger {
         }
     }
 
+    // ===== 预索引启动 =====
+
+    /**
+     * 后台线程轮询 ActivityThread.currentApplication() 拿到 Application，
+     * 交给 MediaQueryFilter.buildHiddenIdIndex 预扫描媒体库，建立"隐藏 _id"索引。
+     * 目的：相册首帧若用不带 _data 的轻量查询（[_id]）也能被过滤 → 消除"一闪而过"。
+     * 轮询最多 ~5s；拿不到 Application 则跳过（后续带 _data 查询仍会实时增量过滤）。
+     */
+    private void startHiddenIdIndexer(ClassLoader cl) {
+        Thread t = new Thread(() -> {
+            Object app = null;
+            for (int i = 0; i < 100 && app == null; i++) {
+                try {
+                    Class<?> at = Class.forName("android.app.ActivityThread", false, cl);
+                    java.lang.reflect.Method m = at.getMethod("currentApplication");
+                    app = m.invoke(null);
+                } catch (Throwable ignored) {
+                    // 进程启动早期 framework 未就绪，正常，继续轮询
+                }
+                if (app == null) {
+                    try { Thread.sleep(50); } catch (InterruptedException e) { return; }
+                }
+            }
+            if (app instanceof android.content.Context) {
+                MediaQueryFilter.buildHiddenIdIndex((android.content.Context) app);
+            } else {
+                // #ifdef DEBUG
+                if (BuildConfig.DEBUG) {
+                    Debug.d(TAG, "ID-INDEX: 未拿到 Application, 跳过预索引(仅靠实时增量)");
+                }
+                // #endif
+            }
+        }, "nomedia-id-indexer");
+        t.setDaemon(true);
+        t.start();
+    }
+
     // ===== HookLogger =====
 
     @Override
@@ -225,8 +263,9 @@ public class MainHook extends XposedModule implements HookLogger {
     //   - app 进程 logcat（tag=GalleryNomediaGuard）
     //   debug 构建（BuildConfig.DEBUG=true）才生效; release 构建自动折叠为空, 零副作用。
     // 验证方法: 装 debug 版 → LSPosed 日志过滤 GalleryNomediaGuard →
-    //   应看到 ① installHooks done: 3 OK/0 FAIL（注册成败）
+    //   应看到 ① installHooks done: 6 OK/0 FAIL（4 组 hook 注册成败, ContentResolver×3）
     //          ② 🏁 HOOK-生效[...] 第1次被调用（证明相册真的调用了被 hook 方法）
+    //          ③ ID-INDEX 预索引完成（隐藏 _id 集合建立, 消除首帧一闪而过）
 
     /**
      * 短路 void 方法：不 proceed（方法体变空）。
