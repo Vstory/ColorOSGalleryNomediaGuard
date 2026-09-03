@@ -40,11 +40,19 @@ bump() {
   VER="$new_ver"; CODE="$new_code"
 }
 
-MODE="${1:-patch}"
+# 参数: patch|minor|major(默认 patch) | --no-bump|--skip-check(不升版本) | -q(静默)
+MODE="patch"; QUIET=""
+for a in "$@"; do
+  case "$a" in
+    patch|minor|major) MODE="$a" ;;
+    --no-bump|--skip-check) MODE="--no-bump" ;;
+    -q) QUIET="-q" ;;
+  esac
+done
 [ "$MODE" = "--no-bump" ] || bump "$MODE"
 
-echo "▶ gradlew :app:assembleRelease ..."
-./gradlew :app:assembleRelease --console=plain -q
+echo "▶ gradlew :app:assembleRelease ${QUIET} ..."
+./gradlew :app:assembleRelease --console=plain $QUIET
 
 APK="app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "❌ 构建产物缺失"; exit 1; }

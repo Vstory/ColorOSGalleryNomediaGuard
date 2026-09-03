@@ -15,7 +15,7 @@
 
 ## 版本
 
-- 当前版本：`v1.1.0`（versionCode 2）
+- 当前版本：`v1.1.1`（versionCode 3）
 - Xposed API：api102（libxposed）
 - minSdk 26（Android 8.0）/ targetSdk 37
 
