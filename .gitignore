@@ -1,0 +1,16 @@
+# ==== 构建产物 / 中间文件（不进仓库）====
+build/
+.gradle/
+dev-project/releases/
+*.idsig
+
+# ==== token 密钥（绝不进仓库）====
+dev-project/tokens/
+
+# ==== 开发记录 / 日志箱（项目本地开发资料，不进公开仓库）====
+dev-project/
+
+# ==== 本地 ====
+local.properties
+.idea/
+*.iml

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- ColorOS Gallery Nomedia Guard: 纯 hook 无 UI（B 方案） -->
+    <application
+        android:label="ColorOS Gallery Nomedia Guard"
+        android:description="@string/module_description"
+        android:allowBackup="false"
+        android:theme="@android:style/Theme.DeviceDefault">
+
+        <!-- libxposed 模块标识 provider（api102 必需） -->
+        <provider
+            android:name="io.github.libxposed.service.XposedProvider"
+            android:authorities="${applicationId}.XposedService"
+            android:exported="true" />
+    </application>
+</manifest>

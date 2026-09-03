@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="module_description">让 ColorOS 相册遵循 .nomedia 标准：阻止相册自动改名/删除 .nomedia 并强制重扫，使加了 .nomedia 的文件夹不再出现在相册中</string>
+</resources>
