@@ -3,7 +3,7 @@ build/
 dev-project/releases/
 *.idsig
 
-dev-project/tokens/
+dev-project/tokens
 
 dev-project/
 
