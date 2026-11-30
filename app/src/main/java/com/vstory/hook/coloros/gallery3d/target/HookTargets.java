@@ -35,15 +35,23 @@ public final class HookTargets {
         public final Class<?>[] params;
         public final Class<?> ret;
         public final boolean mustBeStatic;
+        /** DexKit 按「包 + 形状」搜索的包前缀；null = 不做 dex 定位，只走名字候选。 */
+        public final String[] dexPackages;
 
         Target(String name, String[] classes, String[] methods,
                Class<?>[] params, Class<?> ret, boolean mustBeStatic) {
+            this(name, classes, methods, params, ret, mustBeStatic, null);
+        }
+
+        Target(String name, String[] classes, String[] methods, Class<?>[] params,
+               Class<?> ret, boolean mustBeStatic, String[] dexPackages) {
             this.name = name;
             this.classes = classes;
             this.methods = methods;
             this.params = params;
             this.ret = ret;
             this.mustBeStatic = mustBeStatic;
+            this.dexPackages = dexPackages;
         }
     }
 
@@ -62,12 +70,19 @@ public final class HookTargets {
     /**
      * ③ NomediaScanner 判定方法（决定哪些 .nomedia 会被改名/删除）。
      * 形状三版一致：{@code public static a(String,String,HashMap,HashMap)Z}，恒 false 即彻底断根。
+     *
+     * <p>S2 静态实测（三版 base.apk 全 dex 扫描）：该形状每版都只有一个方法，且都在
+     * {@link #SCANNER_PACKAGE} 包下 —— 14.70.3 {@code n46#a} / 16.50.46 {@code xpq#a} /
+     * 17.24.84 {@code p9u#a}。故 dex 按形状定位即主判据；{@code classes} 只是 DexKit 缺席时的兜底，
+     * 且必须写全限定名（S1 写成短名 {@code xpq}，{@code loadClass} 找的是默认包，必然 ClassNotFound，
+     * 这就是 16.50.46 上 nomedia.check 一直 FAIL 的直接原因）。
      */
     public static Target nomediaCheck() {
         return new Target("nomedia.check",
-                new String[]{"n46", "xpq", "p9u"},
+                new String[]{SCANNER_PACKAGE + ".n46", SCANNER_PACKAGE + ".xpq", SCANNER_PACKAGE + ".p9u"},
                 null,
                 new Class<?>[]{String.class, String.class, HashMap.class, HashMap.class},
-                boolean.class, true);
+                boolean.class, true,
+                new String[]{SCANNER_PACKAGE});
     }
 }

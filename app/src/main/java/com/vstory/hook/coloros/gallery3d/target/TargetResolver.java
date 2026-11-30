@@ -20,9 +20,20 @@ public final class TargetResolver {
         void ok(String target, Method method, String note);
 
         void fail(String target, String reason);
+
+        /** 过程信息（dex 候选清单、回退原因），不参与 OK/FAIL 计数。 */
+        default void note(String msg) {}
     }
 
     public static Method resolve(ClassLoader cl, HookTargets.Target t, Reporter r) {
+        if (t.dexPackages != null) {
+            Method byDex = DexFinder.findByShape(cl, t, r::note);
+            if (byDex != null) {
+                r.ok(t.name, byDex, byDex.getDeclaringClass().getName());
+                return byDex;
+            }
+            r.note("[dex-MISS] " + t.name + " 形状未唯一命中，回退名字候选");
+        }
         StringBuilder tried = new StringBuilder();
         for (String cn : t.classes) {
             Class<?> cls;

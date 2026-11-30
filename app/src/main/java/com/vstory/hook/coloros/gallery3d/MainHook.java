@@ -7,7 +7,6 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 
-import com.vstory.hook.coloros.gallery3d.target.DexFinder;
 import com.vstory.hook.coloros.gallery3d.target.HookTargets;
 import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
 
@@ -116,6 +115,10 @@ public class MainHook extends XposedModule implements HookLogger {
             @Override public void fail(String target, String reason) {
                 log(INFO, TAG, "[resolve-FAIL] " + target + ": " + reason);
             }
+
+            @Override public void note(String msg) {
+                log(INFO, TAG, msg);
+            }
         };
 
         // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i，名字每版变）
@@ -144,9 +147,6 @@ public class MainHook extends XposedModule implements HookLogger {
         log(INFO, TAG, "installHooks done: " + sHookOk + " OK / " + sHookFail + " FAIL / \n" + sHookDetail);
         sHookOk = sHookFail = 0;
         sHookDetail.setLength(0);
-
-        // S2-P1 探针：只量 so 加载与 dex 解析耗时，不参与定位（拿实机数据后才写判据）
-        DexFinder.probeAsync(cl, msg -> log(INFO, TAG, msg));
     }
 
     // ===== hook 辅助 =====
