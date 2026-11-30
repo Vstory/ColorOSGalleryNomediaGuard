@@ -1,6 +1,6 @@
 # ══════════════════════════════════════════════════════════════════════════════
 # CI 滚动发布工作流模板（跨语言共享 · 填空即用）
-# TEMPLATE_VERSION=1.1.0    # 模板版本号（模板内容变更时 bump；勿删）
+# TEMPLATE_VERSION=1.1.1    # 模板版本号（模板内容变更时 bump；勿删）
 # ── action 引用（规则：工程域/脚本编写规则流程.md §CI 工作流）──
 #   uses 一律钉完整 40 位 SHA，禁 @vN / @main；行尾留 `# vX.Y.Z`。
 #   升级前按规程核对「最新」与「安全」两件事 —— 构建绿不等于安全。
@@ -79,6 +79,11 @@ env:
   APK_OUT_RELEASE: app/build/outputs/apk/release/app-release.apk
   # push 触发时构建哪些变体（本模板固定两个都出；只要一个变体请用 build-ci-release / build-ci-debug）
   PUSH_VARIANT: both
+  # 是否接入上面这道检查：on = 接入（脚本缺失时见步骤里的 notice/失败判据）；
+  #   off = 本项目确实不做字符串资源化（res 里没有格式化占位符）⇒ 整步不执行。
+  #   设 off 后连「未找到脚本」那行 notice 也不再出现 —— 那行是给「本该接入却漏了」
+  #   的项目看的提示，对不接入的项目只会变成误会。
+  STR_CHECK: 'off'
   # 源码层静态检查（scripts/check_string_format_args.py，脚手架已复制进项目）
   #   项目自有「取资源」包装函数，空格分隔（例：UiText.Res）；没有包装就留空
   STR_RES_CALLS: ''
@@ -107,6 +112,7 @@ jobs:
       #   抛 IllegalFormatConversionException。早失败能省下几分钟构建。
       #   脚本由脚手架复制进项目（母版：100_System/templates/check_string_format_args.py）。
       - name: Static check (string format args)
+        if: env.STR_CHECK != 'off'
         run: |
           set -euo pipefail
           SCRIPT=scripts/check_string_format_args.py
