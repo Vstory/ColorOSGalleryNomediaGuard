@@ -7,8 +7,10 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 
+import com.vstory.hook.coloros.gallery3d.target.HookTargets;
+import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
+
 import java.lang.reflect.Method;
-import java.util.HashMap;
 import java.util.HashSet;
 
 import io.github.libxposed.api.XposedInterface;
@@ -105,19 +107,25 @@ public class MainHook extends XposedModule implements HookLogger {
         sHookDetail = new StringBuilder();
         sHookOk = sHookFail = 0;
 
-        // ① 主入口：MediaDBSyncDM#j() —— startNomediaCheckTask（不启动 NomediaScanner）
-        hookNoArgVoid(cl,
-            "com.oplus.gallery.framework.abilities.mediadbsync.MediaDBSyncDM",
-            "j", "entry(j=startNomediaCheckTask)", new BlockHooker("MediaDBSyncDM.j"));
+        TargetResolver.Reporter reporter = new TargetResolver.Reporter() {
+            @Override public void ok(String target, Method m, String note) {
+                log(INFO, TAG, "[resolve] " + target + " → " + note + "#" + m.getName());
+            }
 
-        // ② 兜底：NomediaScanner 主任务 Runnable#run()（即使被其它入口触发也空转）
-        hookNoArgVoid(cl,
-            "com.oplus.aiunit.vision.gyq",
-            "run", "task(gyq.run)", new BlockHooker("gyq.run"));
+            @Override public void fail(String target, String reason) {
+                log(INFO, TAG, "[resolve-FAIL] " + target + ": " + reason);
+            }
+        };
 
-        // ③ 兜底：NomediaScanner 判定 iyq#a(String,String,HashMap,HashMap) —— 恒 false，
-        //        让"目录含 .nomedia"判定永不成立 → delete/scan 集合为空 → .nomedia 永不被改名/删除
-        hookNomediaCheck(cl);
+        // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i，名字每版变）
+        hookResolved(cl, HookTargets.nomediaEntry(), reporter, new BlockHooker("nomedia.entry"));
+
+        // ③ 兜底：NomediaScanner 判定恒 false —— 类名每版变（n46/xpq/p9u），只靠形状定位，
+        //        让"目录含 .nomedia"永不成立 → delete/scan 集合为空 → .nomedia 永不被改名/删除
+        hookResolved(cl, HookTargets.nomediaCheck(), reporter, new NomediaCheckHooker());
+
+        // ② 任务 Runnable 不装配：14.70.3 里它落在 8 个 lambda 共用的 R8 合成类上
+        //    （kk1#run 内 switch 分发），拦 run() 会误伤其他功能；③ 恒 false 已足够断根。
 
         // ④ 查询层过滤（v1）：hook ContentResolver.query —— 相册读媒体库时剔除 .nomedia 目录旧记录
         hookContentResolverQuery(cl);
@@ -139,37 +147,27 @@ public class MainHook extends XposedModule implements HookLogger {
 
     // ===== hook 辅助 =====
 
-    /** hook 无参 void 方法：getDeclaredMethod(cls, method) → 拦截直接短路（不 proceed） */
-    private void hookNoArgVoid(ClassLoader cl, String clsName, String methodName,
-                               String desc, XposedInterface.Hooker hooker) {
+    /**
+     * 解析目标 → hook。解析失败不计为异常，只记 FAIL：相册某版本结构变了时，
+     * 其余 hook（查询过滤等）仍应正常工作，不能因为一个目标找不到就整体放弃。
+     */
+    private void hookResolved(ClassLoader cl, HookTargets.Target t,
+                              TargetResolver.Reporter reporter, XposedInterface.Hooker hooker) {
+        Method m = TargetResolver.resolve(cl, t, reporter);
+        if (m == null) {
+            sHookFail++;
+            sHookDetail.append("[FAIL] ").append(t.name).append(": resolve failed\n");
+            return;
+        }
         try {
-            Class<?> cls = cl.loadClass(clsName);
-            Method m = cls.getDeclaredMethod(methodName);
             hook(m).intercept(hooker);
             sHookOk++;
-            sHookDetail.append("[OK] ").append(clsName).append("#").append(methodName)
-                .append(" (").append(desc).append(")\n");
+            sHookDetail.append("[OK] ").append(m.getDeclaringClass().getName())
+                .append("#").append(m.getName()).append(" (").append(t.name).append(")\n");
         } catch (Throwable e) {
             sHookFail++;
-            sHookDetail.append("[FAIL] ").append(clsName).append("#").append(methodName)
-                .append(" (").append(desc).append("): ").append(e).append("\n");
-            Debug.d(TAG, "hook fail: " + clsName + "#" + methodName, e);
-        }
-    }
-
-    /** hook NomediaScanner 判定方法 a：签名 a(String,String,HashMap,HashMap)Z，恒返 false */
-    private void hookNomediaCheck(ClassLoader cl) {
-        try {
-            Class<?> cls = cl.loadClass("com.oplus.aiunit.vision.iyq");
-            Method m = cls.getDeclaredMethod("a", String.class, String.class,
-                HashMap.class, HashMap.class);
-            hook(m).intercept(new NomediaCheckHooker());
-            sHookOk++;
-            sHookDetail.append("[OK] com.oplus.aiunit.vision.iyq#a(String,String,HashMap,HashMap) (nomediaCheck)\n");
-        } catch (Throwable e) {
-            sHookFail++;
-            sHookDetail.append("[FAIL] com.oplus.aiunit.vision.iyq#a(...): ").append(e).append("\n");
-            Debug.d(TAG, "hook fail: iyq.a", e);
+            sHookDetail.append("[FAIL] ").append(t.name).append(": ").append(e).append("\n");
+            Debug.d(TAG, "hook fail: " + m, e);
         }
     }
 
@@ -475,7 +473,7 @@ public class MainHook extends XposedModule implements HookLogger {
     }
 
     /**
-     * iyq.a(String root, String dir, HashMap scan, HashMap delete) 恒 false：
+     * NomediaScanner.a(String root, String dir, HashMap scan, HashMap delete) 恒 false：
      * 让 NomediaScanner 对任何目录都判定"无 .nomedia 需处理"。
      * 日志策略：⚠️ 本方法参数含真实目录路径(root/dir)，属调试信息 →
      *          整个跟踪块用 if (BuildConfig.DEBUG) 包裹（调用点常量折叠），
@@ -493,7 +491,7 @@ public class MainHook extends XposedModule implements HookLogger {
                 Object dir  = chain.getArg(1);
                 String key = root + "|" + dir;
                 if (sSeenDirs.add(key)) {
-                    Debug.d(TAG, "🏁 HOOK-生效[NomediaCheck iyq.a] root=" + root + " dir=" + dir
+                    Debug.d(TAG, "🏁 HOOK-生效[NomediaCheck] root=" + root + " dir=" + dir
                         + " → 已强制 false(不处理该目录 .nomedia)");
                 } else if (sCount % 100 == 0) {
                     Debug.d(TAG, "NOMEDIA-CHECK 累计第 " + sCount + " 次, 最新 dir=" + dir);
