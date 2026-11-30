@@ -11,7 +11,6 @@ import com.vstory.hook.coloros.gallery3d.target.HookTargets;
 import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
 
 import java.lang.reflect.Method;
-import java.lang.reflect.NoSuchMethodException;
 import java.util.HashSet;
 
 import io.github.libxposed.api.XposedInterface;
