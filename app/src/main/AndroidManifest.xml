@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <!-- ColorOS Gallery Nomedia Guard: 纯 hook 无 UI（B 方案） -->
+    <!-- extractNativeLibs=false：LspModuleClassLoader.findLibrary 只认 APK 里 STORED（未压缩）的 so entry；
+         multiArch：允许同一包内并存多个 ABI 的 so（LSPosed 只查进程位宽那一侧的目录）。 -->
     <application
         android:label="ColorOS Gallery Nomedia Guard"
         android:description="@string/module_description"
         android:allowBackup="false"
+        android:multiArch="true"
+        android:extractNativeLibs="false"
         android:theme="@android:style/Theme.DeviceDefault">
 
         <!-- libxposed 模块标识 provider（api102 必需） -->
