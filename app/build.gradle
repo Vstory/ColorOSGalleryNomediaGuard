@@ -75,4 +75,7 @@ dependencies {
     implementation(files("libs/libxposed/service.jar"))
     // S2：运行时解析宿主 dex，按指令流/字符串特征定位被混淆的方法。2.3.1 = Maven Central 现存最新版
     implementation 'org.luckypray:dexkit:2.3.1'
+
+    // 只做声明层断言（形状、候选名），不碰 Android 与 Xposed；跑在 CI 的 testDebugUnitTest
+    testImplementation 'junit:junit:4.13.2'
 }

@@ -269,6 +269,19 @@ jobs:
           } >> local.properties
           echo "已按固定密钥配置签名"
 
+      # 单测（秒级、不落 APK）排在编译前：它锁的是「声明层手滑」（形状写错、候选名漏包名），
+      #   这类错编译期完全看不见，只会在真机上以 hook FAIL 暴露。
+      #   ⚠️ Gradle 零测试也 BUILD SUCCESSFUL —— 必须打印并断言条数，否则测试类没被编进去也全绿。
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest
+          total=$(grep -ho 'tests="[0-9]*"' app/build/test-results/testDebugUnitTest/*.xml \
+                  | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+          echo "单测：${total} 条"
+          [ "$total" -ge 1 ] || { echo "::error::单测 0 条 —— 测试类没编进 testDebugUnitTest"; exit 1; }
+
       # 每个变体单独调用 gradle ⇒ 可分别注入构建元数据段。versionName 是 defaultConfig 级的、
       #   无法按变体区分，故项目侧 build.gradle.kts 需读取该属性覆盖 versionName：
       #     -PciVersionSuffix="ci-<变体>.<短号>"  ⇒  versionName = "<版本>+ci-<变体>.<短号>"
