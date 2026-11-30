@@ -38,8 +38,16 @@ for a in "$@"; do
 done
 [ "$MODE" = "--no-bump" ] || bump "$MODE"
 
+# 本机环境（gradle.properties 已不再钉本机路径，否则 Actions 上必挂）
+if [ -z "${JAVA_HOME:-}" ] && [ -d /usr/lib/jvm/java-17-openjdk-arm64 ]; then
+  export JAVA_HOME=/usr/lib/jvm/java-17-openjdk-arm64
+fi
+GRADLE_ARGS=()
+AAPT2=/workspace/tools/android-sdk/build-tools/37.0.0/aapt2
+[ -x "$AAPT2" ] && GRADLE_ARGS+=("-Pandroid.aapt2FromMavenOverride=$AAPT2")
+
 echo "▶ gradlew :app:assembleRelease ${QUIET} ..."
-./gradlew :app:assembleRelease --console=plain $QUIET
+./gradlew :app:assembleRelease --console=plain $QUIET ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 
 APK="app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "❌ 构建产物缺失"; exit 1; }

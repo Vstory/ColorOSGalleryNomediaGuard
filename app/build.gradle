@@ -2,16 +2,32 @@ plugins {
     id 'com.android.application'
 }
 
+// 签名材料走 local.properties（CI 由 workflow 现场写入；本地缺省回退仓库内 debug 密钥，
+// 保证 clone 下来直接 assemble 也能出包）。口令与密钥库都不进仓库。
+def localProps = new Properties()
+def localPropsFile = rootProject.file('local.properties')
+if (localPropsFile.exists()) {
+    localPropsFile.withInputStream { localProps.load(it) }
+}
+
 android {
     namespace = 'com.vstory.hook.coloros.gallery3d'
     compileSdk = 37
 
     signingConfigs {
         create("universal") {
-            keyAlias = "androiddebugkey"
-            keyPassword = "android"
-            storeFile = file("../debug.keystore")
-            storePassword = "android"
+            def storeFilePath = localProps.getProperty('storeFile')
+            if (storeFilePath != null && !storeFilePath.isEmpty()) {
+                storeFile = file(storeFilePath)
+                storePassword = localProps.getProperty('storePassword')
+                keyAlias = localProps.getProperty('keyAlias')
+                keyPassword = localProps.getProperty('keyPassword')
+            } else {
+                keyAlias = "androiddebugkey"
+                keyPassword = "android"
+                storeFile = file("../debug.keystore")
+                storePassword = "android"
+            }
         }
     }
     defaultConfig {
@@ -19,6 +35,11 @@ android {
         minSdk = 26
         targetSdk = 37
         versionName = "1.3.0"
+        // CI 注入 `+ci-<变体>.<短号>`：semver 构建元数据段，只影响应用内显示，不参与版本比较。
+        // 赋值必须写在上面 versionName 那行之后 —— 发版与 CI 工作流都用 sed 取第一处。
+        if (project.hasProperty("ciVersionSuffix")) {
+            versionName = versionName + "+" + project.property("ciVersionSuffix")
+        }
         versionCode = 13
     }
     buildTypes {
