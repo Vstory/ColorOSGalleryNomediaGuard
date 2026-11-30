@@ -1,6 +1,7 @@
 package com.vstory.hook.coloros.gallery3d.target;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
@@ -43,11 +44,14 @@ public final class HookTargetsTest {
 
     @Test
     public void dexPackagesArePlainPackageNames() {
-        String[] pkgs = HookTargets.nomediaCheck().dexPackages;
-        assertNotNull("nomedia.check 的定位主判据是 dex 形状查询，必须给扫描包", pkgs);
-        for (String p : pkgs) {
-            assertTrue("包前缀不能是描述符形态: " + p, p.indexOf('/') < 0 && p.indexOf(';') < 0);
-            assertTrue("包前缀不能带 L 前缀: " + p, !p.startsWith("L"));
+        for (HookTargets.Target t : new HookTargets.Target[]{
+                HookTargets.nomediaCheck(), HookTargets.nomediaEntry()}) {
+            String[] pkgs = t.dexPackages;
+            assertNotNull(t.name + " 的定位主判据是 dex 查询，必须给扫描包", pkgs);
+            for (String p : pkgs) {
+                assertTrue("包前缀不能是描述符形态: " + p, p.indexOf('/') < 0 && p.indexOf(';') < 0);
+                assertTrue("包前缀不能带 L 前缀: " + p, !p.startsWith("L"));
+            }
         }
     }
 
@@ -56,7 +60,28 @@ public final class HookTargetsTest {
         HookTargets.Target t = HookTargets.nomediaEntry();
         assertEquals(0, t.params.length);
         assertEquals(void.class, t.ret);
-        assertNotNull("入口方法名每版都变，只能靠候选表", t.methods);
+        assertFalse("入口是实例方法（三版 acc 都是 public final）", t.mustBeStatic);
+        assertNotNull("入口不再靠方法名定位，名字候选只做兜底", t.methods);
         assertTrue(t.methods.length > 0);
+    }
+
+    @Test
+    public void nomediaEntryIsFoundByLogStringInsideEntryPackage() {
+        // 三版静态实测：ENTRY_PACKAGE 包内「无参 void + 体内含该串」每版只命中一个，即入口本身
+        HookTargets.Target t = HookTargets.nomediaEntry();
+        assertNotNull("入口必须能靠字符串判据定位，否则相册换混淆名就 FAIL", t.usingStrings);
+        assertEquals(1, t.usingStrings.length);
+        assertEquals(HookTargets.ENTRY_LOG_STRING, t.usingStrings[0]);
+        assertEquals(1, t.dexPackages.length);
+        assertEquals("扫描包必须是入口类所在包，扫全 dex 会撞上 aiunit 包里的同名串",
+                HookTargets.ENTRY_PACKAGE, t.dexPackages[0]);
+        assertTrue("扫描包必须覆盖入口类",
+                HookTargets.ENTRY_CLASS.startsWith(HookTargets.ENTRY_PACKAGE + "."));
+    }
+
+    @Test
+    public void nomediaCheckNeedsNoStringFilter() {
+        // 该形状三版全 dex 唯一，加字符串筛选只会把大改版的候选也过滤掉，反而更难诊断
+        assertNull(HookTargets.nomediaCheck().usingStrings);
     }
 }

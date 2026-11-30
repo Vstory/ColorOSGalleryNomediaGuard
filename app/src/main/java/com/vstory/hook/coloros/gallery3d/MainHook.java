@@ -121,7 +121,8 @@ public class MainHook extends XposedModule implements HookLogger {
             }
         };
 
-        // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i，名字每版变）
+        // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i —— 方法名每版变，
+        //    现按「无参 void + 体内含 startNomediaCheckTask」定位，名字候选只兜底）
         hookResolved(cl, HookTargets.nomediaEntry(), reporter, new BlockHooker("nomedia.entry"));
 
         // ③ 兜底：NomediaScanner 判定恒 false —— 类名每版变（n46/xpq/p9u），只靠形状定位，

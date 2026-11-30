@@ -11,7 +11,7 @@ import java.lang.reflect.Method;
 import java.lang.reflect.Modifier;
 
 /**
- * 按形状定位宿主方法（S2）：只给「包 + 参数/返回类型 + static」，不给名字。
+ * 按形状定位宿主方法（S2）：只给「包 + 参数/返回类型 + static（可再加体内字符串）」，不给名字。
  *
  * <p>两件事 DexKit 不替调用方做：so 必须自己 {@code System.loadLibrary("dexkit")}（源码里没有任何
  * loadLibrary，不先加载则 nativeInit 直接 UnsatisfiedLinkError）；以及 so 得能被找到 —— LSPosed 把
@@ -89,8 +89,13 @@ public final class DexFinder {
     private static MethodDataList query(DexKitBridge b, HookTargets.Target t) {
         MethodMatcher mm = MethodMatcher.create()
                 .paramTypes(t.params)
-                .returnType(t.ret)
-                .modifiers(Modifier.STATIC, MatchType.Contains);
+                .returnType(t.ret);
+        if (t.mustBeStatic) {
+            mm.modifiers(Modifier.STATIC, MatchType.Contains);
+        }
+        if (t.usingStrings != null) {
+            mm.usingStrings(t.usingStrings);   // 缺省 Contains、区分大小写
+        }
         return b.findMethod(FindMethod.create().searchPackages(t.dexPackages).matcher(mm));
     }
 
