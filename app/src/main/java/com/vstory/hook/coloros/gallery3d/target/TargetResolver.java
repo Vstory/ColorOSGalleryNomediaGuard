@@ -9,6 +9,9 @@ import java.util.List;
 /**
  * 把 {@link HookTargets.Target} 解析成真实 {@link Method}。
  *
+ * <p>顺序是「缓存 → DexKit 按形状搜 → 名字候选兜底」。缓存命中时只剩一次
+ * {@code loadClass + getDeclaredMethod}（毫秒级），这就是冷启不再重扫 dex 的实现方式。
+ *
  * <p>宁可返回 null 也不猜：命中多个候选时视为失败（同名撞义在相册里真实发生过 —— 17.24.84 的
  * {@code gyq} 与 16.50.46 的同名类毫无关系），让调用方记录 FAIL 而不是 hook 到错误代码。
  */
@@ -25,7 +28,41 @@ public final class TargetResolver {
         default void note(String msg) {}
     }
 
-    public static Method resolve(ClassLoader cl, HookTargets.Target t, Reporter r) {
+    public static Method resolve(ClassLoader cl, HookTargets.Target t, HookInfo info, Reporter r) {
+        String cached = info.get(t.name);
+        if (cached != null) {
+            Method hit = loadCached(cl, cached, t);
+            if (hit != null) {
+                r.ok(t.name, hit, "cache:" + hit.getDeclaringClass().getName());
+                return hit;
+            }
+            // 宿主升级后类名/方法名/形状变了才会走到这里，直接重建
+            r.note("[cache-STALE] " + t.name + " 缓存 " + cached + " 形状对不上，重新解析");
+        }
+
+        Method found = resolveFresh(cl, t, r);
+        if (found != null) {
+            info.put(t.name, found);
+        }
+        return found;
+    }
+
+    /** 缓存值形如 {@code 类名#方法名}；形状一律以声明表为准重新校验，不信缓存里的任何形状信息。 */
+    private static Method loadCached(ClassLoader cl, String encoded, HookTargets.Target t) {
+        int hash = encoded.lastIndexOf('#');
+        if (hash <= 0 || hash == encoded.length() - 1) {
+            return null;
+        }
+        try {
+            Class<?> cls = cl.loadClass(encoded.substring(0, hash));
+            Method m = cls.getDeclaredMethod(encoded.substring(hash + 1), t.params);
+            return matches(m, t) ? m : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    private static Method resolveFresh(ClassLoader cl, HookTargets.Target t, Reporter r) {
         if (t.dexPackages != null) {
             Method byDex = DexFinder.findByShape(cl, t, r::note);
             if (byDex != null) {

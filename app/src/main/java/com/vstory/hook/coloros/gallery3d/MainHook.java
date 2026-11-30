@@ -7,6 +7,7 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 
+import com.vstory.hook.coloros.gallery3d.target.HookInfo;
 import com.vstory.hook.coloros.gallery3d.target.HookTargets;
 import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
 
@@ -33,6 +34,9 @@ import io.github.libxposed.api.XposedModuleInterface;
 public class MainHook extends XposedModule implements HookLogger {
 
     public static final String TAG = "GalleryNomediaGuard";
+
+    /** 宿主包名：只用于取缓存版本戳（宿主 versionCode / lastUpdateTime）。 */
+    public static final String HOST_PACKAGE = "com.coloros.gallery3d";
 
     private ClassLoader mAppClassLoader;
 
@@ -123,13 +127,17 @@ public class MainHook extends XposedModule implements HookLogger {
             }
         };
 
+        // 解析结果缓存（L3）：命中时只剩一次 loadClass + getDeclaredMethod，不再扫 dex
+        HookInfo info = HookInfo.load(this, HOST_PACKAGE, msg -> log(INFO, TAG, msg));
+
         // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i —— 方法名每版变，
         //    现按「无参 void + 体内含 startNomediaCheckTask」定位，名字候选只兜底）
-        hookResolved(cl, HookTargets.nomediaEntry(), reporter, new BlockHooker("nomedia.entry"));
+        hookResolved(cl, HookTargets.nomediaEntry(), info, reporter, new BlockHooker("nomedia.entry"));
 
         // ③ 兜底：NomediaScanner 判定恒 false —— 类名每版变（n46/xpq/p9u），只靠形状定位，
         //        让"目录含 .nomedia"永不成立 → delete/scan 集合为空 → .nomedia 永不被改名/删除
-        hookResolved(cl, HookTargets.nomediaCheck(), reporter, new NomediaCheckHooker());
+        hookResolved(cl, HookTargets.nomediaCheck(), info, reporter, new NomediaCheckHooker());
+        info.save();
 
         // ② 任务 Runnable 不装配：14.70.3 里它落在 8 个 lambda 共用的 R8 合成类上
         //    （kk1#run 内 switch 分发），拦 run() 会误伤其他功能；③ 恒 false 已足够断根。
@@ -159,9 +167,9 @@ public class MainHook extends XposedModule implements HookLogger {
      * 解析目标 → hook。解析失败不计为异常，只记 FAIL：相册某版本结构变了时，
      * 其余 hook（查询过滤等）仍应正常工作，不能因为一个目标找不到就整体放弃。
      */
-    private void hookResolved(ClassLoader cl, HookTargets.Target t,
+    private void hookResolved(ClassLoader cl, HookTargets.Target t, HookInfo info,
                               TargetResolver.Reporter reporter, XposedInterface.Hooker hooker) {
-        Method m = TargetResolver.resolve(cl, t, reporter);
+        Method m = TargetResolver.resolve(cl, t, info, reporter);
         if (m == null) {
             sHookFail++;
             sHookDetail.append("[FAIL] ").append(t.name).append(": resolve failed\n");
