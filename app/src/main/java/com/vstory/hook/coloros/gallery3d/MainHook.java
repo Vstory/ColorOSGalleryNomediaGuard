@@ -128,7 +128,7 @@ public class MainHook extends XposedModule implements HookLogger {
         };
 
         // 解析结果缓存（L3）：命中时只剩一次 loadClass + getDeclaredMethod，不再扫 dex
-        HookInfo info = HookInfo.load(this, HOST_PACKAGE, msg -> log(INFO, TAG, msg));
+        HookInfo info = HookInfo.load(HOST_PACKAGE, msg -> log(INFO, TAG, msg));
 
         // ① 主入口：MediaDBSyncDM 内的 nomedia 任务启动方法（14 l / 16 j / 17 i —— 方法名每版变，
         //    现按「无参 void + 体内含 startNomediaCheckTask」定位，名字候选只兜底）
