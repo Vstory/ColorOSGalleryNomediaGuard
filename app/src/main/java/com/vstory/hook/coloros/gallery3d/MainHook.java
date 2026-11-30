@@ -11,6 +11,7 @@ import com.vstory.hook.coloros.gallery3d.target.HookTargets;
 import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
 
 import java.lang.reflect.Method;
+import java.lang.reflect.NoSuchMethodException;
 import java.util.HashSet;
 
 import io.github.libxposed.api.XposedInterface;
@@ -38,6 +39,8 @@ public class MainHook extends XposedModule implements HookLogger {
 
     private static int sHookOk;
     private static int sHookFail;
+    /** 本版本本来就没有的可选通道（如 GalleryProvider 某重载），单独计数，不算失败。 */
+    private static int sHookSkip;
     private static StringBuilder sHookDetail;
 
     public MainHook() { super(); }
@@ -105,7 +108,7 @@ public class MainHook extends XposedModule implements HookLogger {
 
     private void installHooks(ClassLoader cl) {
         sHookDetail = new StringBuilder();
-        sHookOk = sHookFail = 0;
+        sHookOk = sHookFail = sHookSkip = 0;
 
         TargetResolver.Reporter reporter = new TargetResolver.Reporter() {
             @Override public void ok(String target, Method m, String note) {
@@ -145,8 +148,9 @@ public class MainHook extends XposedModule implements HookLogger {
         //    从源头掐掉"旧列表先渲染再对账"的闪烁。
         hookGalleryProviderQuery(cl);
 
-        log(INFO, TAG, "installHooks done: " + sHookOk + " OK / " + sHookFail + " FAIL / \n" + sHookDetail);
-        sHookOk = sHookFail = 0;
+        log(INFO, TAG, "installHooks done: " + sHookOk + " OK / " + sHookFail + " FAIL / "
+                + sHookSkip + " SKIP / \n" + sHookDetail);
+        sHookOk = sHookFail = sHookSkip = 0;
         sHookDetail.setLength(0);
     }
 
@@ -242,7 +246,7 @@ public class MainHook extends XposedModule implements HookLogger {
      * 相册时间线/列表首帧数据源 = 自建 gallery.db 的 local_media（content://...gallery/local_media_internal），
      * 非 content://media —— 旧 ContentResolver hook 盲区 → 首帧"旧列表闪烁"。
      * 本组 hook：local_media 且投影含 _data → MODE_DATA 过滤（.nomedia 目录行剔除）；
-     *           其余 gallery 查询 → 探针观察不过滤。三个标准重载都尝试。
+     *           其余 gallery 查询 → 探针观察不过滤。三个标准重载都尝试；本版本没有的重载记 SKIP。
      */
     private void hookGalleryProviderQuery(ClassLoader cl) {
         String clsName = "com.oplus.gallery.foundation.database.provider.GalleryProvider";
@@ -258,7 +262,9 @@ public class MainHook extends XposedModule implements HookLogger {
             "GalleryProvider#query(Uri,String[],Bundle,CancellationSignal)");
     }
 
-    /** 通用 query 探针/过滤注册：成功记 OK / 失败记 FAIL */
+    /**
+     * 通用 query 探针/过滤注册。三种结局：hook 上记 OK；本版本没有该重载记 SKIP；其它异常记 FAIL。
+     */
     private void hookQueryProbe(ClassLoader cl, String clsName, String methodName,
                                 Class<?>[] paramTypes, String desc) {
         try {
@@ -267,6 +273,12 @@ public class MainHook extends XposedModule implements HookLogger {
             hook(m).intercept(new GalleryQueryHooker(desc));
             sHookOk++;
             sHookDetail.append("[OK] ").append(desc).append(" (v1.4 filter+probe)\n");
+        } catch (NoSuchMethodException e) {
+            // 重载集合每版不同（14.70.3 / 17.10.62 都没有 6 参 CancellationSignal 那个）：
+            // 缺一条只是该通道不可用，其余重载照常过滤，别让用户看成"模块坏了"
+            sHookSkip++;
+            sHookDetail.append("[SKIP] ").append(desc)
+                .append(" (v1.4 filter+probe)：本版本无此重载\n");
         } catch (Throwable e) {
             sHookFail++;
             sHookDetail.append("[FAIL] ").append(desc).append(" (v1.4 filter+probe): ").append(e).append("\n");
