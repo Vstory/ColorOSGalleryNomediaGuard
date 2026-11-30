@@ -16,6 +16,8 @@ android {
 
     signingConfigs {
         create("universal") {
+            // minSdk 26 时 AGP 只签 v2；CI 门禁要求 v2+v3 并存（v3 = v2 的超集，API<28 自动忽略）
+            enableV3Signing = true
             def storeFilePath = localProps.getProperty('storeFile')
             if (storeFilePath != null && !storeFilePath.isEmpty()) {
                 storeFile = file(storeFilePath)
