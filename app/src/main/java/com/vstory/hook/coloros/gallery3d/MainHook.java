@@ -91,6 +91,7 @@ public class MainHook extends XposedModule implements HookLogger {
     public void onHotReloaded(XposedModuleInterface.HotReloadedParam param) {
         ClassLoader cl = param.getSavedInstanceState() instanceof ClassLoader
                 ? (ClassLoader) param.getSavedInstanceState() : null;
+        String source = cl != null ? "savedState" : "handles";
         if (param.getOldHookHandles() != null) {
             for (XposedInterface.HookHandle h : param.getOldHookHandles()) {
                 try {
@@ -106,6 +107,8 @@ public class MainHook extends XposedModule implements HookLogger {
             log(INFO, TAG, "[hot-reload] 拿不到宿主 ClassLoader，本次跳过重装（重启宿主应用生效）");
             return;
         }
+        log(INFO, TAG, "[hot-reload] classLoader 来源=" + source
+                + " (" + cl.getClass().getName() + ")");
         installHooks(cl);
         mAppClassLoader = cl;   // 本代也要存，下一次热重载才有东西可传
         MediaQueryFilter.sAppClassLoader = cl;
