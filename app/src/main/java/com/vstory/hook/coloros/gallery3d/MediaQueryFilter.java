@@ -390,6 +390,9 @@ public class MediaQueryFilter {
     /** watcher 引用（防 GC），进程内只建一次 */
     private static volatile java.util.ArrayList<android.os.FileObserver> sWatchers;
 
+    /** 热重载交接标志：旧代已摘掉 observer 时，仍在 collect 的后台线程不许再把它挂回去 */
+    private static volatile boolean sWatcherStopped;
+
     /** v1.3.1: 目录重扫防抖表（删 .nomedia 后 1.5s 内不重复扫同目录） */
     private static final java.util.concurrent.ConcurrentHashMap<String, Long> sLastDirScan =
             new java.util.concurrent.ConcurrentHashMap<>();
@@ -561,6 +564,10 @@ public class MediaQueryFilter {
                 }
             }
             synchronized (MediaQueryFilter.class) {
+                if (sWatcherStopped) {
+                    logMark("WATCHER: 热重载已交接，放弃本次挂载");
+                    return;
+                }
                 if (list.isEmpty()) {
                     sWatchers = null;
                     logMark("WATCHER: empty, nothing watched (skipped=" + skipped + ")");
@@ -570,6 +577,26 @@ public class MediaQueryFilter {
             }
             logMark("WATCHER: started " + list.size() + " watches (skipped=" + skipped + ") Pictures/DCIM");
         }, "nomedia-watcher").start();
+    }
+
+    /**
+     * 热重载交接：旧代必须在 {@code onHotReloading} 里摘掉自己的 observer。{@code sWatchers} 是各自
+     * generation 的 static，互不可见，不摘的话新一代重起 watcher 会让同一批目录被观察两次。
+     */
+    public static void stopNomediaWatcher() {
+        java.util.ArrayList<android.os.FileObserver> list;
+        synchronized (MediaQueryFilter.class) {
+            sWatcherStopped = true;
+            list = sWatchers;
+            sWatchers = null;
+        }
+        if (list == null) {
+            return;
+        }
+        for (android.os.FileObserver o : list) {
+            try { o.stopWatching(); } catch (Throwable ignored) {}
+        }
+        logMark("WATCHER: stopped " + list.size() + " watches (hot reload handoff)");
     }
 
     /** watcher 阶段标记：走 Debug.d 双通道（debug 构建才打）——排查 watcher 是否真跑/跑到哪 */

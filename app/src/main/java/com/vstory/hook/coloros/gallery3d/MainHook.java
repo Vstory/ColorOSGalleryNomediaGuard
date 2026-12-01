@@ -7,6 +7,8 @@ import android.net.Uri;
 import android.os.Bundle;
 import android.os.CancellationSignal;
 
+import dalvik.system.BaseDexClassLoader;
+
 import com.vstory.hook.coloros.gallery3d.target.HookInfo;
 import com.vstory.hook.coloros.gallery3d.target.HookTargets;
 import com.vstory.hook.coloros.gallery3d.target.TargetResolver;
@@ -71,28 +73,52 @@ public class MainHook extends XposedModule implements HookLogger {
         startHiddenIdIndexer(cl);
     }
 
+    /**
+     * 热重载换 generation 后新一代的字段全复位，{@code savedState} 是唯一能把宿主 ClassLoader 带过去的通道
+     * （官方 javadoc 只禁止旧代「模块」classloader 创建的对象，宿主 loader 属 classloader-neutral）。
+     */
     @Override
     public boolean onHotReloading(XposedModuleInterface.HotReloadingParam param) {
+        if (mAppClassLoader != null) {
+            param.setSavedInstanceState(mAppClassLoader);
+        }
+        // 旧代必须自己摘掉 observer：新一代的 sWatchers 是 null，重起 watcher 会双份观察同一批目录
+        MediaQueryFilter.stopNomediaWatcher();
         return true;
     }
 
     @Override
     public void onHotReloaded(XposedModuleInterface.HotReloadedParam param) {
-        // unhook 旧 handle
-        ClassLoader cl = null;
+        ClassLoader cl = param.getSavedInstanceState() instanceof ClassLoader
+                ? (ClassLoader) param.getSavedInstanceState() : null;
         if (param.getOldHookHandles() != null) {
             for (XposedInterface.HookHandle h : param.getOldHookHandles()) {
                 try {
-                    if (cl == null) cl = h.getExecutable().getDeclaringClass().getClassLoader();
+                    if (cl == null) {
+                        ClassLoader l = h.getExecutable().getDeclaringClass().getClassLoader();
+                        if (isHostLoader(l)) cl = l;
+                    }
                 } catch (Throwable ignored) {}
                 try { h.unhook(); } catch (Throwable ignored) {}
             }
         }
-        if (cl == null) cl = mAppClassLoader;
-        if (cl == null) return;
+        if (cl == null) {
+            log(INFO, TAG, "[hot-reload] 拿不到宿主 ClassLoader，本次跳过重装（重启宿主应用生效）");
+            return;
+        }
         installHooks(cl);
+        MediaQueryFilter.sAppClassLoader = cl;
+        startHiddenIdIndexer(cl);
         restoreModuleState();
         log(INFO, TAG, "hot reloaded, hooks reinstalled");
+    }
+
+    /**
+     * 宿主 loader 是 PathClassLoader（BaseDexClassLoader 子类）。平台类 handle 的 getClassLoader() 在 ART 上
+     * 非 null（BootClassLoader），模块自己是 LspModuleClassLoader —— 两者都不满足，照旧会被当成宿主 loader。
+     */
+    private static boolean isHostLoader(ClassLoader l) {
+        return l instanceof BaseDexClassLoader && l != MainHook.class.getClassLoader();
     }
 
     // ===== 静态日志桥（供 static hooker 用）=====
