@@ -66,7 +66,7 @@ public final class TargetResolver {
         if (t.dexPackages != null) {
             Method byDex = DexFinder.findByShape(cl, t, r::note);
             if (byDex != null) {
-                r.ok(t.name, byDex, byDex.getDeclaringClass().getName());
+                r.ok(t.name, byDex, "dex:" + byDex.getDeclaringClass().getName());
                 return byDex;
             }
             r.note("[dex-MISS] " + t.name + " shape not unique, falling back to name candidates");
@@ -82,7 +82,7 @@ public final class TargetResolver {
             }
             List<Method> hits = find(cls, t);
             if (hits.size() == 1) {
-                r.ok(t.name, hits.get(0), cls.getName());
+                r.ok(t.name, hits.get(0), "fallback:" + cls.getName());
                 return hits.get(0);
             }
             if (hits.size() > 1) {
