@@ -393,7 +393,7 @@ public class MainHook extends XposedModule implements HookLogger {
     //   debug 构建（BuildConfig.DEBUG=true）才生效; release 构建自动折叠为空, 零副作用。
     // 验证方法: 装 debug 版 → LSPosed 日志过滤 GalleryNomediaGuard →
     //   应看到 ① installHooks done: 6 OK/0 FAIL（4 组 hook 注册成败, ContentResolver×3）
-    //          ② 🏁 HOOK-生效[...] 第1次被调用（证明相册真的调用了被 hook 方法）
+    //          ② 🏁 HOOK-ACTIVE[...] 第1次被调用（证明相册真的调用了被 hook 方法）
     //          ③ ID-INDEX 预索引完成（隐藏 _id 集合建立, 消除首帧一闪而过）
 
     /**
@@ -545,7 +545,7 @@ public class MainHook extends XposedModule implements HookLogger {
                 Object dir  = chain.getArg(1);
                 String key = root + "|" + dir;
                 if (sSeenDirs.add(key)) {
-                    Debug.d(TAG, "🏁 HOOK-生效[NomediaCheck] root=" + root + " dir=" + dir
+                    Debug.d(TAG, "🏁 HOOK-ACTIVE[NomediaCheck] root=" + root + " dir=" + dir
                         + " → 已强制 false(不处理该目录 .nomedia)");
                 } else if (sCount % 100 == 0) {
                     Debug.d(TAG, "NOMEDIA-CHECK 累计第 " + sCount + " 次, 最新 dir=" + dir);
