@@ -1,0 +1,344 @@
+# ══════════════════════════════════════════════════════════════════════════════
+# 正式版发布（**只能手动触发**）
+#   与 build-ci-both.yml 分工：那边 push 出测试包（固定 tag `ci`，滚动保留 6 组）；
+#   本文件出正式版（tag `v<版本名>.<码>`，每版一页，不参与滚动清理、永不被覆盖）。
+#   ⚠️ 正式版绝不自动出包：push 出正式版等于把未经人工确认的代码当成已发布版本。
+# 前置：① 版本号已在本地 bump 并提交（build.sh 会同步三个版本文件）；② 写好正文
+#   `.github/release-notes/v<版本名>.<码>.md`（仓库里没有就红，不自动生成占位文案）。
+# 门禁：与 CI 渠道共用 scripts/verify-apk.sh（两份实现必然漂移，门禁最不能漂）。
+# 规程：100_System/workflows/子流程/通用规范流程/GitHub域/发布流程.md
+# ── action 引用：一律钉完整 40 位 SHA，禁 @vN / @main（见 工程域/脚本编写规则流程.md）
+#   当前定版：checkout v7.0.1 / setup-java v6.1.0 / cache v6.1.0
+#             upload-artifact v7.0.2 / action-gh-release v3
+# ══════════════════════════════════════════════════════════════════════════════
+name: Release · Manual
+
+run-name: "Release · ${{ github.ref_name }}"
+
+on:
+  workflow_dispatch:
+
+# 发版**串行且不可取消**：取消会跳过后续所有步骤（含建页/传包/关 issue），留下半成品。
+concurrency:
+  group: release-${{ github.repository }}
+  cancel-in-progress: false
+
+permissions:
+  contents: write   # 建 Release / 打 tag
+  issues: write     # 关闭正文里声明的 issue
+
+env:
+  # 产物名前缀 = 应用英文名（与包名末段一致）。进文件名与下载 URL ⇒ 只允许 A-Za-z0-9._-
+  #   ⚠️ 与 build-ci-both.yml 的 PREFIX 同源，改名必须两处同改。
+  PREFIX: ColorOSGalleryNomediaGuard
+  VERSION_FILE: app/build.gradle
+  NOTES_DIR: .github/release-notes
+  JAVA_VERSION: '21'
+  ANDROID_PLATFORM: android-37.0
+  BUILD_TOOLS: 37.0.0
+  MODULE_KIND: xposed
+  EXPECT_TARGET_API: '102'
+  EXPECTED_CERT_SHA256: '8D1B6022D3E3BB837A3BA1870E0EEAC8650F9470B8287EDF549DACEC9E9E2A64'
+  APK_OUT_RELEASE: app/build/outputs/apk/release/app-release.apk
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    env:
+      # checkout 内部的 `git init` 会为默认分支名打十几行 hint（那个空仓库随即被覆盖，分支名
+      #   不参与构建）。写 ~/.gitconfig 压不住 —— checkout 期间会临时改写 HOME；环境变量等同
+      #   命令行 -c，优先级高于 global。
+      GIT_CONFIG_COUNT: '1'
+      GIT_CONFIG_KEY_0: init.defaultBranch
+      GIT_CONFIG_VALUE_0: main
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0   # AGP 会往 APK 里写 version-control-info；浅克隆下该信息不完整
+
+      # 手动触发的 ref 下拉框能挑任意分支/旧提交 ⇒ 两条都要拦，否则「特性分支的代码」
+      #   或「少了后来修复的旧提交」会被当成正式版发出去。
+      - name: Guard release source
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF}" != "refs/heads/main" ]; then
+            echo "::error::正式版只能从 main 触发，当前是 ${GITHUB_REF}"
+            exit 1
+          fi
+          git fetch --no-tags origin main:refs/remotes/origin/main >/dev/null 2>&1 || true
+          HEAD_SHA="$(git rev-parse HEAD)"
+          MAIN_SHA="$(git rev-parse origin/main)"
+          if [ "$HEAD_SHA" != "$MAIN_SHA" ]; then
+            echo "::error::检出的是 ${HEAD_SHA:0:8}，不是 main 最新提交（${MAIN_SHA:0:8}）—— 会漏掉后续修复，请重跑"
+            exit 1
+          fi
+          echo "✅ 基于 main 最新提交 ${HEAD_SHA:0:8}"
+
+      - name: Set up JDK
+        uses: actions/setup-java@b843ebf9b913146b38da2eaa7aeddf76074ae1ad # v6.1.0
+        with:
+          distribution: 'temurin'
+          java-version: ${{ env.JAVA_VERSION }}
+
+      # Android SDK：项目要求的具体 platform / build-tools 常不在 runner 镜像里，显式装 + 断言。
+      #   ⚠️ 自 API 37 起平台包名带 minor：装出来的目录是 platforms/android-37.0，而仓库里
+      #   compileSdk 的 minorApiLevel=0 正是让 AGP 按这个名字去找 —— 把它改名成 android-37
+      #   反而找不到；反过来不设 minor 时 AGP 只认 android-37（SDK 里不存在）。
+      - name: Set up Android SDK
+        run: |
+          SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-/usr/local/lib/android/sdk}}"
+          SDKM="$(command -v sdkmanager || echo "$SDK/cmdline-tools/latest/bin/sdkmanager")"
+          echo "SDK=$SDK"
+
+          yes | "$SDKM" --licenses >/dev/null 2>&1 || true
+          for pkg in "platforms;${ANDROID_PLATFORM}" "build-tools;${BUILD_TOOLS}"; do
+            "$SDKM" "$pkg" >/dev/null 2>&1 || sudo "$SDKM" "$pkg" >/dev/null 2>&1 \
+              || echo "::warning::$pkg 安装返回非零"
+          done
+
+          test -f "$SDK/platforms/${ANDROID_PLATFORM}/android.jar" \
+            || { echo "::error::platforms/${ANDROID_PLATFORM} 未就位（AGP 侧 minorApiLevel 要的就是这个名字）"
+                 "$SDKM" --list 2>/dev/null | grep -i "${ANDROID_PLATFORM%%.*}" || true; exit 1; }
+          test -x "$SDK/build-tools/${BUILD_TOOLS}/aapt2" \
+            || { echo "::error::build-tools ${BUILD_TOOLS} 就位失败"; exit 1; }
+          echo "ANDROID_SDK_ROOT=$SDK" >> "$GITHUB_ENV"
+
+      - name: Gradle cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle*', 'gradle/wrapper/gradle-wrapper.properties') }}
+          restore-keys: gradle-${{ runner.os }}-
+
+      - name: Compute build info
+        id: info
+        run: echo "short=${GITHUB_SHA:0:8}" >> "$GITHUB_OUTPUT"
+
+      # tag / 页面名 / **产物名** 集中在这里：三者被建页、正文、后续清理共同引用，任一处漏改
+      #   都是静默错（下载 404、版本页张冠李戴）⇒ 只能有一个来源。也刻意放在编译之前 ——
+      #   版本对账与 tag 冲突只花几秒就能拦下，不必等几分钟构建。
+      - name: Resolve release target
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+
+          # 版本三源对账：build.sh 的 bump 会同时改写这三处，漏改任一处就会出现
+          #   「发出去的包」与「仓库里声称的版本」不一致 —— 人眼看不出，这里当场拦。
+          VP_V="$(sed -nE 's/^versionName=(.+)$/\1/p' version.properties | head -1)"
+          VP_C="$(sed -nE 's/^versionCode=([0-9]+)$/\1/p' version.properties | head -1)"
+          GP_V="$(sed -nE 's/^project\.module-app\.versionName=(.+)$/\1/p' gradle.properties | head -1)"
+          GP_C="$(sed -nE 's/^project\.module-app\.versionCode=([0-9]+)$/\1/p' gradle.properties | head -1)"
+          GR_V="$(sed -nE 's/^[[:space:]]*versionName = "([^"]+)".*$/\1/p' "$VERSION_FILE" | head -1)"
+          GR_C="$(sed -nE 's/^[[:space:]]*versionCode = ([0-9]+).*$/\1/p' "$VERSION_FILE" | head -1)"
+
+          for pair in "version.properties:$VP_V:$VP_C" "gradle.properties:$GP_V:$GP_C" "$VERSION_FILE:$GR_V:$GR_C"; do
+            f="${pair%%:*}"; rest="${pair#*:}"; v="${rest%%:*}"; c="${rest#*:}"
+            [ -n "$v" ] && [ -n "$c" ] || { echo "::error::$f 读不到 versionName/versionCode"; exit 1; }
+          done
+          if [ "$VP_V" != "$GP_V" ] || [ "$VP_V" != "$GR_V" ] || [ "$VP_C" != "$GP_C" ] || [ "$VP_C" != "$GR_C" ]; then
+            echo "::error::三处版本不一致 —— version.properties=${VP_V}(${VP_C}) / gradle.properties=${GP_V}(${GP_C}) / ${VERSION_FILE}=${GR_V}(${GR_C})"
+            exit 1
+          fi
+          VER="$VP_V"; CODE="$VP_C"
+          echo "版本：${VER}(${CODE})"
+
+          TAG="v${VER}.${CODE}"
+
+          # 同一版本不得重发：重发会覆盖该页正文与附件，而正式版页是「用户手里那个包」的
+          #   唯一凭证。查 tag 与 release 两处 —— 只查 release 会漏掉「tag 在、页被删」的残留。
+          if git ls-remote --tags --refs origin "refs/tags/${TAG}" | grep -q .; then
+            echo "::error::tag ${TAG} 已存在（远端）—— 同一版本不得重发，请先 bump versionCode"
+            exit 1
+          fi
+          # 只把 404 当作「页不存在」；其余失败（网络抖动、token 权限不足）一律拒绝发布 ——
+          #   把「查不到」与「查不动」混为一谈，一次 API 抖动就能静默覆盖已有正式版页。
+          if PROBE="$(gh api -H "Accept: application/vnd.github+json" \
+               "repos/${REPO}/releases/tags/${TAG}" 2>&1)"; then
+            echo "::error::tag ${TAG} 已有 Release 页 —— 同一版本不得重发（会覆盖正文与附件）"
+            exit 1
+          fi
+          case "$PROBE" in
+            *"HTTP 404"*|*"Not Found"*) ;;
+            *) echo "::error::无法确认 tag ${TAG} 是否已存在（gh api 报错且非 404）—— 拒绝发布以免覆盖已有页面"
+               printf '%s\n' "$PROBE"; exit 1 ;;
+          esac
+
+          # 正式版正文必须人工提供：发布页是用户判断「这版改了啥」的唯一入口，自动生成的
+          #   占位文案会让人以为「这版没内容」。
+          NOTES="${NOTES_DIR}/v${VER}.${CODE}.md"
+          [ -s "$NOTES" ] || { echo "::error::缺正文文件 ${NOTES} —— 正式版不自动生成正文"; exit 1; }
+
+          APK_NAME="${PREFIX}.${VER}.${CODE}.release.apk"
+
+          {
+            echo "tag=${TAG}"
+            echo "name=v${VER}(${CODE})"
+            echo "version=v${VER} (${CODE})"
+            echo "notes=${NOTES}"
+          } >> "$GITHUB_OUTPUT"
+          for kv in "VER=$VER" "CODE=$CODE" "APK_NAME=$APK_NAME" "SHORT=${{ steps.info.outputs.short }}"; do
+            echo "${kv}" >> "$GITHUB_ENV"
+          done
+          echo "→ 目标页 ${TAG}（${NOTES}）"
+          echo "→ 产物名 ${APK_NAME}"
+
+      # 签名：从仓库 secrets 解码**固定密钥**（各项目共用同一把，见 tokens/Signing/）。
+      #   ⚠️ 4 个 secret 名是配套的一组，改名要同改：本处、build-ci-both.yml、
+      #      github sign 的 secret-names 清单。
+      #   ⚠️ secret 一律经 env 传入、run 里只引用变量名 —— 不把 ${{ secrets.X }} 写进 run 正文：
+      #      值里若含 `$` 或反引号会被 shell 二次展开，且在签名报错前毫无提示。
+      #   ⚠️ 缺 secret 时**直接失败**：不回退 debug 签名 —— 「构建成功、签名不对」要等覆盖安装
+      #      时才发现（覆盖安装会因签名不同而失败，甚至丢掉模块的作用域状态）。
+      - name: Prepare signing (fixed key from secrets)
+        env:
+          KEY_BASE64: ${{ secrets.KEY_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.SIGNING_STORE_PASSWORD }}
+          KEY_ALIAS: ${{ secrets.SIGNING_KEY_ALIAS }}
+          KEY_PASSWORD: ${{ secrets.SIGNING_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          missing=""
+          for v in KEY_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
+            [ -n "${!v}" ] || missing="$missing $v"
+          done
+          if [ -n "$missing" ]; then
+            echo "::error::缺少签名 secret:$missing —— 拒绝回退（那会让产物无法覆盖升级）"
+            exit 1
+          fi
+
+          KS="$GITHUB_WORKSPACE/ci-signing.jks"
+          printf '%s' "$KEY_BASE64" | base64 -d > "$KS"
+
+          keytool -list -keystore "$KS" -storepass:env STORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null 2>&1 \
+            || { echo "::error::密钥库打不开或别名不存在 —— 核对 KEY_BASE64 / SIGNING_STORE_PASSWORD / SIGNING_KEY_ALIAS"; exit 1; }
+          echo "已校验：密钥库可打开、别名存在"
+
+          {
+            printf 'storeFile=%s\n' "$KS"
+            printf 'storePassword=%s\n' "$STORE_PASSWORD"
+            printf 'keyAlias=%s\n' "$KEY_ALIAS"
+            printf 'keyPassword=%s\n' "$KEY_PASSWORD"
+          } >> local.properties
+          echo "已按固定密钥配置签名"
+
+      # 单测（秒级、不落 APK）排在编译前：它锁的是「声明层手滑」（形状写错、候选名漏包名），
+      #   这类错编译期完全看不见，只会在真机上以 hook FAIL 暴露。
+      #   ⚠️ Gradle 零测试也 BUILD SUCCESSFUL —— 必须打印并断言条数。
+      - name: Unit tests
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:testDebugUnitTest
+          total=$(grep -ho 'tests="[0-9]*"' app/build/test-results/testDebugUnitTest/*.xml \
+                  | grep -o '[0-9]*' | awk '{s+=$1} END {print s+0}')
+          echo "单测：${total} 条"
+          [ "$total" -ge 1 ] || { echo "::error::单测 0 条 —— 测试类没编进 testDebugUnitTest"; exit 1; }
+
+      # 正式版**不注入** -PciVersionSuffix：versionName 保持干净的 <版本>，否则用户装的包
+      #   在系统里显示成 `1.3.4+ci-release.xxxx`，形同测试包。
+      - name: Gradle build
+        run: |
+          set -euo pipefail
+          chmod +x gradlew
+          ./gradlew --no-daemon :app:assembleRelease
+          ls -la app/build/outputs/apk/release/ || true
+
+      - name: Rename APK and assert naming rule
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          SRC="$APK_OUT_RELEASE"
+          if [ ! -f "$SRC" ]; then
+            # 缺签名配置时 AGP 不报错，而是产出 -unsigned.apk（装不上）—— 最该拦下的静默失败
+            if [ -f "${SRC%/*}/app-release-unsigned.apk" ]; then
+              echo "::error::release 产物未签名（出现 app-release-unsigned.apk）—— signingConfig 没生效"
+              exit 1
+            fi
+            echo "::error::未找到产物：$SRC"; exit 1
+          fi
+          cp -- "$SRC" "dist/${APK_NAME}"
+
+          # release 走 R8 ⇒ 必须产出 mapping.txt。**缺失就是 R8 没跑**（minifyEnabled 被改回？）
+          MAP_SRC="app/build/outputs/mapping/release/mapping.txt"
+          [ -f "$MAP_SRC" ] || { echo "::error::release 未产出 mapping.txt —— R8 没有真的跑（minifyEnabled 被改回 false？）"; exit 1; }
+          cp -- "$MAP_SRC" "dist/${APK_NAME%.apk}.mapping"
+
+          # 命名自检（拿**实际产出的文件名**校验）：正式版只有 1 个包，名字必须与
+          #   <前缀>.<版本>.<码>.release.apk 逐字一致 —— 用户下载到的文件名就是他唯一的版本线索。
+          shopt -s nullglob
+          apks=(dist/*.apk)
+          [ "${#apks[@]}" -eq 1 ] || { echo "::error::dist 下应恰好 1 个 apk，实际 ${#apks[@]} 个"; exit 1; }
+          [ "$(basename "${apks[0]}")" = "$APK_NAME" ] \
+            || { echo "::error::产物名与规范名不符：$(basename "${apks[0]}") ≠ ${APK_NAME}"; exit 1; }
+          echo "✅ 命名自检通过"
+          ls -la dist
+
+      # 门禁与 CI 渠道共用一份脚本（含「正式版 versionName 不许带 +ci 后缀」这条）
+      - name: Verify APK
+        run: bash scripts/verify-apk.sh --channel release dist
+
+      - name: Publish release
+        uses: softprops/action-gh-release@efb35369e0ad2afab669f228072c1b0d510eae64 # v3
+        with:
+          tag_name: ${{ steps.target.outputs.tag }}
+          name: ${{ steps.target.outputs.name }}
+          body_path: ${{ steps.target.outputs.notes }}
+          prerelease: false
+          make_latest: true
+          files: |
+            dist/*.apk
+            dist/*.mapping
+
+      # 关闭「这一版修掉的问题」。声明方式见正文文件顶部的 HTML 注释：
+      #   <!-- closes: 1|给 #1 的关闭评论；2|… -->
+      #   写成注释 = 发布页上看不见（用户看到的正文不该混进流程指令）。
+      # 放在建页之后：关早了，用户还拿不到包；包已在线才是「已修复」成立的时刻。
+      - name: Close linked issues
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          NOTES: ${{ steps.target.outputs.notes }}
+          TAG: ${{ steps.target.outputs.tag }}
+          VERSION: ${{ steps.target.outputs.version }}
+        run: |
+          set -euo pipefail
+          LINE="$(sed -nE 's/.*<!--[[:space:]]*closes:(.*)-->/\1/p' "$NOTES" | head -1 \
+                  | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+          if [ -z "$LINE" ]; then
+            echo "正文未声明 closes —— 跳过"
+            exit 0
+          fi
+          URL="${GITHUB_SERVER_URL}/${REPO}/releases/tag/${TAG}"
+          IFS=',' read -ra ITEMS <<< "$LINE"
+          for it in "${ITEMS[@]}"; do
+            NUM="$(printf '%s' "${it%%|*}" | tr -cd '0-9')"
+            [ -n "$NUM" ] || continue
+            case "$it" in
+              *"|"*) MSG="${it#*|}" ;;
+              *)     MSG="" ;;
+            esac
+            MSG="$(printf '%s' "$MSG" | sed -E 's/^[[:space:]]+//; s/[[:space:]]+$//')"
+            [ -n "$MSG" ] || MSG="已在 **${VERSION}** 修复，请更新后确认。"
+            BODY="$(mktemp)"
+            {
+              printf '%s\n\n' "$MSG"
+              printf '更新后请对相册**强行停止**一次，改动才会生效：\n%s\n' "$URL"
+            } > "$BODY"
+            gh issue comment "$NUM" --repo "$REPO" --body-file "$BODY"
+            gh issue close "$NUM" --repo "$REPO" --reason completed
+            echo "已关闭 #${NUM}"
+            rm -f "$BODY"
+          done
+
+      # artifact 名必须带 run_number：upload-artifact 拒绝同名 artifact（不是覆盖）
+      - name: Upload artifact
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ env.PREFIX }}-release-${{ env.VER }}.${{ env.CODE }}-${{ github.run_number }}
+          path: dist/*
+          if-no-files-found: error
