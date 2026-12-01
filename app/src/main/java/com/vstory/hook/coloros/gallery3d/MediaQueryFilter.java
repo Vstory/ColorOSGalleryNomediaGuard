@@ -361,6 +361,7 @@ public class MediaQueryFilter {
 
     private static volatile boolean sSyncTried;                                    // 本进程只解析一次
     private static volatile boolean sSyncWarned;                                   // 失败只报一次
+    private static volatile Class<?> sSyncCls;
     private static volatile java.lang.reflect.Method sSyncGetter;
     private static volatile java.lang.reflect.Method sSyncEntry;
 
@@ -410,13 +411,9 @@ public class MediaQueryFilter {
                 if (entry == null) continue;
                 getter.setAccessible(true);
                 entry.setAccessible(true);
+                sSyncCls = cls;
                 sSyncGetter = getter;
                 sSyncEntry = entry;
-                // #ifdef DEBUG
-                if (BuildConfig.DEBUG) {
-                    Debug.d(TAG, "SYNC-DRIVE 目标已定位: " + cls.getName() + "#" + entry.getName());
-                }
-                // #endif
                 return true;
             }
             // #ifdef DEBUG
@@ -428,6 +425,18 @@ public class MediaQueryFilter {
             // #endif
             return false;
         }
+    }
+
+    /**
+     * 供 MainHook 在 installHooks 阶段把解析结果打进框架日志（release 也可见，每进程一行）：
+     * 日志里「有这一行」= 可选刷新链可用，「没有」= 候选表失配（此时相册侧改了结构，需补候选）。
+     * 逐次驱动日志（SYNC-DRIVE / WATCHER-EVT 等）仍只在 debug 包，避免 release 刷屏。
+     *
+     * @return {@code 类名#方法名}，失配返回 null
+     */
+    static String prepareSyncTarget(ClassLoader cl) {
+        if (!ensureSyncTargets(cl)) return null;
+        return sSyncCls.getName() + "#" + sSyncEntry.getName();
     }
 
     private static void driveGalleryMediaSync() {

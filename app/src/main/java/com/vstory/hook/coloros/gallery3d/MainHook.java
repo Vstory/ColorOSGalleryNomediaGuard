@@ -177,6 +177,12 @@ public class MainHook extends XposedModule implements HookLogger {
 
         // ⑤ 主动刷新（v1.2→v1.1.9 演进）：hook Activity.onResume → 反射驱动相册自身
         //    MediaSync(onMediaChange) 对账。旧 notifyChange 因 self-notification 无效。
+        //    目标解析提前到这里：release 包也留一行，用于区分「目标没解析到」与「解析到了但相册不认」。
+        //    失配（null）不打 INFO —— 可选增强缺失若记成失败行，用户会以为模块坏了。
+        String syncTarget = MediaQueryFilter.prepareSyncTarget(cl);
+        if (syncTarget != null) {
+            log(INFO, TAG, "SYNC-DRIVE target: " + syncTarget);
+        }
         hookActivityResume(cl);
 
         // ⑥ 第二通道（v1.4）：hook 相册自建库 GalleryProvider.query —— 首帧时间线数据源
