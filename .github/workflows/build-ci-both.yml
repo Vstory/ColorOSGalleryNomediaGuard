@@ -328,6 +328,18 @@ jobs:
             var="APKNAME_$(printf '%s' "$v" | tr '[:lower:]' '[:upper:]')"
             cp -- "$SRC" "dist/${!var}"
             echo "产物: dist/${!var} ← $SRC"
+
+            # release 走 R8 ⇒ 必须产出 mapping.txt。**缺失就是 R8 没跑**（minifyEnabled 被改回？），
+            #   这是「混淆静默失效」唯一能当场发现的地方，所以按 error 处理而不是 warning。
+            #   命名与 APK 同构、只换扩展名 ⇒ 短号天然对齐同一 commit，ci 页按组键一起保留/清理。
+            if [ "$v" = release ]; then
+              MAP_SRC="app/build/outputs/mapping/release/mapping.txt"
+              [ -f "$MAP_SRC" ] || { echo "::error::release 未产出 mapping.txt —— R8 没有真的跑（minifyEnabled 被改回 false？）"; exit 1; }
+              MAP_DST="dist/${!var}"
+              MAP_DST="${MAP_DST%.apk}.mapping"
+              cp -- "$MAP_SRC" "$MAP_DST"
+              echo "mapping: $MAP_DST ← $MAP_SRC"
+            fi
           done
 
           # 命名自检（拿**实际产出的文件名**校验，不只信规则自洽）
@@ -413,6 +425,11 @@ jobs:
                 [ "$HIT" -eq 1 ] || { echo "::error::$NAME 的 $CB 不在任何 dex 里 —— 框架回调被 R8 改名/裁掉，模块会静默不生效"; exit 1; }
               done
               echo "  ✅ 四个框架回调方法名在 dex 中：onModuleLoaded / onPackageReady / onHotReloading / onHotReloaded"
+
+              # ③c 结构断言：③/③b 都是 grep 字符串（只证明「这串字符出现在 dex 里」），这一层按
+              #    类归属核对「父类对不对 / 回调的完整签名（含 Z|V）/ 每个 Hooker 的 intercept 有没有
+              #    方法体」。intercept 才是真正改返回值的那一段，③b 完全没覆盖它。
+              python3 scripts/dex-assert.py "$APK"
             fi
 
             BADGING="$("$AAPT2" dump badging "$APK" 2>/dev/null || true)"
@@ -506,8 +523,12 @@ jobs:
           gh release view "$TARGET_TAG" >/dev/null 2>&1 \
             || { echo "::error::$TARGET_TAG 页不存在且创建失败"; exit 1; }
 
-          gh release upload "$TARGET_TAG" dist/*.apk --clobber >/dev/null
-          echo "已上传：$(ls dist/*.apk | tr '\n' ' ')"
+          # mapping 与 APK 一起传（同组键 ⇒ 页面正文不列它、但按组保留/清理）。
+          #   用 nullglob 兜住「只有 debug 变体时没有 mapping」的情形，别把字面量 glob 传上去。
+          shopt -s nullglob
+          ASSETS=(dist/*.apk dist/*.mapping)
+          gh release upload "$TARGET_TAG" "${ASSETS[@]}" --clobber >/dev/null
+          echo "已上传：$(ls dist/*.apk dist/*.mapping 2>/dev/null | xargs -n1 basename | tr '\n' ' ')"
 
           # 清历史遗留 label（曾一度打过，会把文件名顶掉）：只挑 label 非空的动手，
           #   正常状态下零 PATCH。幂等，并发重复清同一份无害。
@@ -526,7 +547,7 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: ${{ env.PREFIX }}-${{ steps.target.outputs.variant_tag }}-${{ steps.info.outputs.ts }}-${{ steps.info.outputs.short }}-${{ github.run_number }}
-          path: dist/*.apk
+          path: dist/*
           if-no-files-found: error
 
       # 正文重建 + 清理，**共用同一份 API 快照** ⇒「表格里列出的组」与「实际保留的组」必然一致。
@@ -547,6 +568,7 @@ jobs:
             echo "- 各包共用同一把固定钥（${SIGN_SCHEMES:-未读取到}），可互相覆盖安装。"
             echo "- debug 包带 debuggable 与最全日志（由 \`BuildConfig.DEBUG\` 在编译期决定），排障优先用它；release 包与正式发布同构建参数（\`minifyEnabled=true\`，已裁剪混淆，体积更小），行为一致。"
             echo "- 作用域 \`${SCOPE:-未读取到}\` 已在 \`META-INF/xposed/scope.list\` 静态声明，LSPosed 里无需手动勾选。"
+            echo "- 与 release 包同短号的 \`…_ci-release_<短号>.mapping\` 是 R8 的映射表（**不是安装包**）：把 release 崩溃栈里的混淆名还原成源码名用，与包一一对应。" 
           )" \
           "$REFRESH_SCRIPT"
 # 收尾提示（不上传到页面，只写在这里供新项目参考）：

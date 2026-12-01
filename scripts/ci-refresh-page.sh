@@ -23,7 +23,9 @@
 #   CAUTION       可选，覆盖正文顶部提示块；显式传空串则不写提示块
 #   WAIT_VISIBLE  默认 1；先轮询到本次产物在 API 可见再刷新（避免本轮缺自己那组）
 #   BODY_FILE     正文落盘位置，默认 /tmp/ci_page_body.md
-#   NAME_RE       资产名正则，默认 ^[A-Za-z0-9._-]+_[0-9]{8}-[0-9]{4}_ci-(debug|release)_[0-9a-f]{8}\.apk$
+#   NAME_RE       资产名正则，默认 ^[A-Za-z0-9._-]+_[0-9]{8}-[0-9]{4}_ci-(debug|release)_[0-9a-f]{8}\.(apk|mapping)$
+#                 · .mapping 是 release 的 R8 映射表：**不进表格**（普通用户看不懂），
+#                   但参与「按组键保留/清理」—— 否则每次 run 都多一个永不被删的文件。
 #   VARIANT_RE    变体段正则，默认 ^ci-(debug|release)$
 #
 # 约定（改本脚本前先读 100_System/workflows/子流程/通用规范流程/GitHub域/CI滚动发布页流程.md）：
@@ -46,7 +48,7 @@ BODY="${BODY_FILE:-/tmp/ci_page_body.md}"
 #   参数展开，默认值被截断成 `^...+_[0-9]{8-...`（静默变味、匹配全落空）。含 `{}` 的默认值
 #   一律走 if 分支赋单引号字面量。
 if [ -z "${NAME_RE:-}" ]; then
-  NAME_RE='^[A-Za-z0-9._-]+_[0-9]{8}-[0-9]{4}_ci-(debug|release)_[0-9a-f]{8}\.apk$'
+  NAME_RE='^[A-Za-z0-9._-]+_[0-9]{8}-[0-9]{4}_ci-(debug|release)_[0-9a-f]{8}\.(apk|mapping)$'
 fi
 if [ -z "${VARIANT_RE:-}" ]; then
   VARIANT_RE='^ci-(debug|release)$'
@@ -72,12 +74,12 @@ if [ "$WAIT_VISIBLE" = 1 ] && [ -n "${APKNAME_DEBUG:-}${APKNAME_RELEASE:-}" ]; t
 fi
 
 # 2) 一次快照（名字 / id / 大小）→ 过滤命名规则 → 按组键倒序
-SNAP="$(mktemp)"; SORTED="$(mktemp)"; KEEPKEYS="$(mktemp)"
-trap 'rm -f "$SNAP" "$SORTED" "$KEEPKEYS"' EXIT
+SNAP="$(mktemp)"; SORTED="$(mktemp)"; KEEPKEYS="$(mktemp)"; MAPS="$(mktemp)"
+trap 'rm -f "$SNAP" "$SORTED" "$KEEPKEYS" "$MAPS"' EXIT
 
 gh api --paginate "${HDR[@]}" "$REL_API" \
   --jq '.assets[] | [.name, (.id | tostring), (.size | tostring)] | @tsv' \
-| awk -F'\t' -v name_re="$NAME_RE" -v var_re="$VARIANT_RE" '
+| awk -F'\t' -v name_re="$NAME_RE" -v var_re="$VARIANT_RE" -v snap="$SNAP" -v maps="$MAPS" '
     { name=$1; id=$2; size=$3
       if (name !~ name_re) next
       # 按 `_` **从右往左**取段 ⇒ 版本名里含 `_` 也不会错位
@@ -86,12 +88,16 @@ gh api --paginate "${HDR[@]}" "$REL_API" \
       short=P[n]; var=P[n-1]; ts=P[n-2]; vc=P[n-3]
       if (var !~ var_re) next
       if (ts !~ /^[0-9]{8}-[0-9]{4}$/) next
-      if (short !~ /^[0-9a-f]{8}\.apk$/) next
-      sub(/^ci-/, "", var); sub(/\.apk$/, "", short)
+      if (short !~ /^[0-9a-f]{8}\.(apk|mapping)$/) next
+      sub(/^ci-/, "", var)
+      kind = (short ~ /\.mapping$/) ? "mapping" : "apk"
+      sub(/\.(apk|mapping)$/, "", short)
+      # mapping 只按组键归档（与同短号的包同生共死），不进表格：它没有版本/大小语义可展示
+      if (kind == "mapping") { printf "%s|%s\t%s\t%s\n", ts, short, name, id > maps; next }
       # 末列 = 组内序（release 先）：同一组的两个变体共用一个组键，只按组键排则组内顺序
       #   取决于上传先后；release 是日常用包，固定排在 debug 上面。
-      printf "%s|%s\t%s\t%s\t%s\t%s\t%s\t%d\n", ts, short, name, id, vc, var, size, (var == "release" ? 0 : 1)
-    }' > "$SNAP"
+      printf "%s|%s\t%s\t%s\t%s\t%s\t%s\t%d\n", ts, short, name, id, vc, var, size, (var == "release" ? 0 : 1) > snap
+    }'
 echo "匹配命名规则的 asset 共 $(wc -l < "$SNAP") 个"
 sort -t$'\t' -k1,1r -k7,7n "$SNAP" > "$SORTED"
 
@@ -172,6 +178,7 @@ awk -F'\t' -v base="$BASE" -v cols="$COLUMNS" \
   echo -n "，短号 = 提交 SHA 前 8 位"
   case ",$COLUMNS," in *,commit,*) echo -n "（即表格「提交」列）" ;; esac
   echo "。按时间戳追加、不覆盖旧包，本页只保留最近 ${KEEP_GROUPS} 组。"
+  echo "release 包旁的 \`…_ci-release_<短号>.mapping\` 是同一次构建的 R8 映射表（不进上表，随包一起保留/清理）。"
   [ -n "${FOOTER_EXTRA:-}" ] && printf '%s\n' "$FOOTER_EXTRA"
   echo
   echo "本页地址**永久固定**（可收藏）—— GitHub 的 Release 列表按**创建时间**排列且无置顶机制，新版本发布后本页会下移。"
@@ -191,7 +198,9 @@ while read -r id; do
   else
     failed=$((failed + 1))
   fi
-done < <(awk -F'\t' 'NR==FNR { keep[$1]=1; next } !($1 in keep) { print $3 }' "$KEEPKEYS" "$SORTED")
+done < <(awk -F'\t' -v kf="$KEEPKEYS" '
+  { if (FILENAME == kf) { keep[$1] = 1; next }
+    if (!($1 in keep)) print $3 }' "$KEEPKEYS" "$SORTED" "$MAPS")
 
 echo "已删除 $deleted 个旧 asset"
 [ "$failed" -eq 0 ] || echo "::notice::$failed 个删除失败（并发下被另一次运行抢先删除会返回 404，属正常，不影响收敛）"
