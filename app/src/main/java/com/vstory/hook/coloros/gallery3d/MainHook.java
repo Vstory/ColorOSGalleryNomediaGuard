@@ -107,6 +107,7 @@ public class MainHook extends XposedModule implements HookLogger {
             return;
         }
         installHooks(cl);
+        mAppClassLoader = cl;   // 本代也要存，下一次热重载才有东西可传
         MediaQueryFilter.sAppClassLoader = cl;
         startHiddenIdIndexer(cl);
         restoreModuleState();
