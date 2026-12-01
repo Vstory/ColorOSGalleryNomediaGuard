@@ -73,7 +73,7 @@ public final class DexFinder {
         try {
             MethodDataList hits = query(b, t);
             if (hits.size() != 1) {
-                log.log("dex: " + t.name + " 形状命中 " + hits.size() + " 个" + brief(hits));
+                log.log("dex: " + t.name + " shape hit " + hits.size() + " candidate(s)" + brief(hits));
                 return null;
             }
             MethodData md = hits.get(0);

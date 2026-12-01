@@ -67,7 +67,7 @@ public final class HookInfo {
         String saved = stored.getProperty(KEY_STAMP);
         if (!stamp.equals(saved)) {
             if (saved != null) {
-                log.accept("[cache] 版本戳变化，" + saved + " → " + stamp + "，缓存作废");
+                log.accept("[cache] stamp changed " + saved + " → " + stamp + ", cache dropped");
             }
             return;
         }
@@ -86,20 +86,20 @@ public final class HookInfo {
         File dir = null;
         String stamp = "host=0:0;module=" + BuildConfig.VERSION_CODE + ";rules=" + RULES_GENERATION;
         if (host == null) {
-            log.accept("[cache] 拿不到宿主包信息，本次不落盘（解析结果仍可用）");
+            log.accept("[cache] host package info unavailable, not persisted (resolution still usable)");
         } else {
             stamp = "host=" + host.versionCode + ":" + host.lastUpdateTime
                     + ";module=" + BuildConfig.VERSION_CODE + ";rules=" + RULES_GENERATION;
             dir = mediaDir(hostPackage);
             if (dir != null) {
-                log.accept("[cache] 落点=media:" + dir.getPath());
+                log.accept("[cache] dir=media:" + dir.getPath());
             } else {
                 File fallback = new File(host.applicationInfo.dataDir, "files");
                 if (fallback.isDirectory() || fallback.mkdirs()) {
                     dir = fallback;
-                    log.accept("[cache] 落点=internal:" + dir.getPath());
+                    log.accept("[cache] dir=internal:" + dir.getPath());
                 } else {
-                    log.accept("[cache] media 与内部 files 都不可用，本次不落盘（解析结果仍可用）");
+                    log.accept("[cache] neither media nor internal dir usable, not persisted (resolution still usable)");
                 }
             }
         }
@@ -133,10 +133,10 @@ public final class HookInfo {
         try (FileOutputStream fos = new FileOutputStream(tmp)) {
             out.store(fos, null);
             if (!tmp.renameTo(mFile)) {
-                mLog.accept("[cache] 回写改名失败，本次仅在内存生效");
+                mLog.accept("[cache] rename failed, in-memory only");
             }
         } catch (Throwable e) {
-            mLog.accept("[cache] 回写失败（" + e + "），本次仅在内存生效");
+            mLog.accept("[cache] write failed (" + e + "), in-memory only");
         }
     }
 

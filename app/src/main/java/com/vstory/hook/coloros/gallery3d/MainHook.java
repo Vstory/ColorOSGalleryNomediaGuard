@@ -104,10 +104,10 @@ public class MainHook extends XposedModule implements HookLogger {
             }
         }
         if (cl == null) {
-            log(INFO, TAG, "[hot-reload] 拿不到宿主 ClassLoader，本次跳过重装（重启宿主应用生效）");
+            log(INFO, TAG, "[hot-reload] host classloader unavailable, reinstall skipped (restart host app to apply)");
             return;
         }
-        log(INFO, TAG, "[hot-reload] classLoader 来源=" + source
+        log(INFO, TAG, "[hot-reload] classloader source=" + source
                 + " (" + cl.getClass().getName() + ")");
         installHooks(cl);
         mAppClassLoader = cl;   // 本代也要存，下一次热重载才有东西可传
@@ -268,7 +268,7 @@ public class MainHook extends XposedModule implements HookLogger {
             Method m = cls.getDeclaredMethod("onResume");
             hook(m).intercept(new ResumeHooker());
             sHookOk++;
-            sHookDetail.append("[OK] android.app.Activity#onResume (主动刷新)\n");
+            sHookDetail.append("[OK] android.app.Activity#onResume (refresh trigger)\n");
         } catch (Throwable e) {
             sHookFail++;
             sHookDetail.append("[FAIL] android.app.Activity#onResume: ").append(e).append("\n");
@@ -315,7 +315,7 @@ public class MainHook extends XposedModule implements HookLogger {
             // 缺一条只是该通道不可用，其余重载照常过滤，别让用户看成"模块坏了"
             sHookSkip++;
             sHookDetail.append("[SKIP] ").append(desc)
-                .append(" (v1.4 filter+probe)：本版本无此重载\n");
+                .append(" (v1.4 filter+probe): overload absent in this version\n");
         } catch (Throwable e) {
             sHookFail++;
             sHookDetail.append("[FAIL] ").append(desc).append(" (v1.4 filter+probe): ").append(e).append("\n");
@@ -514,7 +514,7 @@ public class MainHook extends XposedModule implements HookLogger {
         @Override public Object intercept(XposedInterface.Chain chain) throws Throwable {
             count++;
             if (count == 1) {
-                MainHook.info(TAG, "🏁 HOOK-生效[" + name + "] 第1次被调用 → 已短路(.nomedia 保护生效)");
+                MainHook.info(TAG, "🏁 HOOK-ACTIVE[" + name + "] first call → short-circuited (.nomedia protection)");
             } else if (count % 50 == 1) {
                 // #ifdef DEBUG
                 if (BuildConfig.DEBUG) {

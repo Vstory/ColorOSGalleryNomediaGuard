@@ -37,7 +37,7 @@ public final class TargetResolver {
                 return hit;
             }
             // 宿主升级后类名/方法名/形状变了才会走到这里，直接重建
-            r.note("[cache-STALE] " + t.name + " 缓存 " + cached + " 形状对不上，重新解析");
+            r.note("[cache-STALE] " + t.name + " cached " + cached + " shape mismatch, re-resolving");
         }
 
         Method found = resolveFresh(cl, t, r);
@@ -69,7 +69,7 @@ public final class TargetResolver {
                 r.ok(t.name, byDex, byDex.getDeclaringClass().getName());
                 return byDex;
             }
-            r.note("[dex-MISS] " + t.name + " 形状未唯一命中，回退名字候选");
+            r.note("[dex-MISS] " + t.name + " shape not unique, falling back to name candidates");
         }
         StringBuilder tried = new StringBuilder();
         for (String cn : t.classes) {
