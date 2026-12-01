@@ -66,7 +66,7 @@ public class MainHook extends XposedModule implements HookLogger {
     public void onPackageReady(XposedModuleInterface.PackageReadyParam param) {
         ClassLoader cl = param.getClassLoader();
         mAppClassLoader = cl;
-        // v1.1.9: 注入相册 App ClassLoader，供反射驱动相册自身 MediaSync(loo) 用
+        // v1.1.9: 注入相册 App ClassLoader，供反射驱动相册自身 MediaSync 用（类名每版变，见 MediaQueryFilter.SYNC_CLASSES）
         MediaQueryFilter.sAppClassLoader = cl;
         log(INFO, TAG, "[pkg] onPackageReady, classLoader=" + (cl != null ? "non-null" : "NULL!"));
         installHooks(cl);
@@ -176,7 +176,7 @@ public class MainHook extends XposedModule implements HookLogger {
         hookContentResolverQuery(cl);
 
         // ⑤ 主动刷新（v1.2→v1.1.9 演进）：hook Activity.onResume → 反射驱动相册自身
-        //    MediaSync(loo.a onMediaChange) 对账。旧 notifyChange 因 self-notification 无效。
+        //    MediaSync(onMediaChange) 对账。旧 notifyChange 因 self-notification 无效。
         hookActivityResume(cl);
 
         // ⑥ 第二通道（v1.4）：hook 相册自建库 GalleryProvider.query —— 首帧时间线数据源

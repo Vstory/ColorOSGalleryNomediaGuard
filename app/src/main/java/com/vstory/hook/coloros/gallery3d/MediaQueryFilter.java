@@ -335,48 +335,120 @@ public class MediaQueryFilter {
     /**
      * v1.1.9 方案 A：反射调用相册自己的 onMediaChange 静态入口，走相册原生同步链。
      * <p>
-     * 目标：com.oplus.aiunit.vision.loo（MediaSyncManager 单例）的静态方法
-     *   {@code loo.a(loo实例, boolean selfChange, Uri uri)}。
+     * 目标：相册 MediaSyncManager 单例的静态方法 {@code a(实例, boolean selfChange, Uri uri)}。
      * 传 selfChange=false（非自通知）+ images/video 根 uri → 与系统 MediaProvider
      * 跨进程通知走同一条路：
-     *   loo.a → UriMatcher 白名单校验 → handleRecvUris → 根 uri 无 id → 排队 10s
+     *   a → UriMatcher 白名单校验 → handleRecvUris → 根 uri 无 id → 排队 10s
      *   MSG_FULL_SYNC → FullSyncTask(u1h) 全量对账：
      *   重查 MediaStore（此时被模块查询层过滤，.nomedia 行不可见）→
      *   发现相册本地库多出这些行 → 删除 → 通知 UI 刷新 → 图消失（磁盘文件不动）。
      * 节流/队列/线程全由相册自己管理，安全。
+     * <p>
+     * ⚠️ 类名不写死：三版实测该类名各不相同（14.70.3 {@code zo5} / 16.50.46 {@code hgo} /
+     * 17.24.84 {@code itr}，都在 {@code com.oplus.aiunit.vision}），单例 getter 为 {@code g} 或
+     * {@code f}。v1.1.9 写死的 {@code loo} 在 16.50.46 已变成另一个类（Meicam 缩略图，
+     * 只有 2 个方法），Class.forName 能过、getDeclaredMethod 必然抛 —— 该版本上这条增强
+     * 从未生效过。故改为「候选类名 × 候选 getter + 形状校验」，形状两条：
+     * static 无参返回自身（单例 getter）、static (自身,boolean,Uri)V（入口）。
+     * 候选失配只影响「改 .nomedia 后立刻刷新」，不影响 .nomedia 保护本身；失败本进程只报一次。
      */
+    private static final String[] SYNC_CLASSES = {
+            "com.oplus.aiunit.vision.hgo",   // 16.50.46
+            "com.oplus.aiunit.vision.zo5",   // 14.70.3
+            "com.oplus.aiunit.vision.itr",   // 17.24.84
+    };
+    private static final String[] SYNC_GETTERS = {"f", "g"};
+
+    private static volatile boolean sSyncTried;                                    // 本进程只解析一次
+    private static volatile boolean sSyncWarned;                                   // 失败只报一次
+    private static volatile java.lang.reflect.Method sSyncGetter;
+    private static volatile java.lang.reflect.Method sSyncEntry;
+
+    /** 解析并缓存单例 getter 与入口方法；候选全失配返回 false（不抛，不影响调用方）。 */
+    private static boolean ensureSyncTargets(ClassLoader cl) {
+        if (sSyncTried) {
+            return sSyncEntry != null;
+        }
+        synchronized (MediaQueryFilter.class) {
+            if (sSyncTried) {
+                return sSyncEntry != null;
+            }
+            sSyncTried = true;
+            for (String className : SYNC_CLASSES) {
+                Class<?> cls;
+                try {
+                    cls = Class.forName(className, false, cl);
+                } catch (Throwable ignored) {
+                    continue;   // 该版本没有这个候选
+                }
+                java.lang.reflect.Method getter = null;
+                for (String getterName : SYNC_GETTERS) {
+                    try {
+                        java.lang.reflect.Method m = cls.getDeclaredMethod(getterName);
+                        if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                                && m.getParameterCount() == 0
+                                && m.getReturnType() == cls) {
+                            getter = m;
+                            break;
+                        }
+                    } catch (Throwable ignored) { }
+                }
+                if (getter == null) continue;
+                java.lang.reflect.Method entry = null;
+                for (java.lang.reflect.Method m : cls.getDeclaredMethods()) {
+                    Class<?>[] ps = m.getParameterTypes();
+                    if (java.lang.reflect.Modifier.isStatic(m.getModifiers())
+                            && ps.length == 3
+                            && ps[0] == cls
+                            && ps[1] == boolean.class
+                            && ps[2] == android.net.Uri.class
+                            && m.getReturnType() == void.class) {
+                        entry = m;
+                        break;
+                    }
+                }
+                if (entry == null) continue;
+                getter.setAccessible(true);
+                entry.setAccessible(true);
+                sSyncGetter = getter;
+                sSyncEntry = entry;
+                // #ifdef DEBUG
+                if (BuildConfig.DEBUG) {
+                    Debug.d(TAG, "SYNC-DRIVE 目标已定位: " + cls.getName() + "#" + entry.getName());
+                }
+                // #endif
+                return true;
+            }
+            // #ifdef DEBUG
+            if (BuildConfig.DEBUG && !sSyncWarned) {
+                sSyncWarned = true;
+                Debug.d(TAG, "SYNC-DRIVE 候选全部失配，本进程不再重试"
+                        + "（仅影响「改 .nomedia 后立刻刷新」，不影响 .nomedia 保护）");
+            }
+            // #endif
+            return false;
+        }
+    }
+
     private static void driveGalleryMediaSync() {
         ClassLoader cl = sAppClassLoader;
         if (cl == null) return;
+        if (!ensureSyncTargets(cl)) return;
         try {
-            Class<?> looCls = Class.forName("com.oplus.aiunit.vision.loo", false, cl);
-            // 单例 getter：loo.f() 双检锁返回 MediaSyncManager 实例
-            java.lang.reflect.Method getter = looCls.getDeclaredMethod("f");
+            java.lang.reflect.Method getter = sSyncGetter;
+            java.lang.reflect.Method entry = sSyncEntry;
             Object inst = getter.invoke(null);
             if (inst == null) return;
-            // 静态入口：loo.a(loo, boolean, Uri) —— 遍历方法找精确签名（防重载混淆）
-            java.lang.reflect.Method onChange = null;
-            for (java.lang.reflect.Method m : looCls.getDeclaredMethods()) {
-                if ("a".equals(m.getName())
-                        && m.getParameterCount() == 3
-                        && m.getParameterTypes()[0] == looCls
-                        && m.getParameterTypes()[1] == boolean.class
-                        && m.getParameterTypes()[2] == android.net.Uri.class) {
-                    onChange = m;
-                    break;
-                }
-            }
-            if (onChange == null) return;
-            onChange.setAccessible(true);
             // images + video 两个根 uri 都驱动（UriMatcher 白名单 code 1/6 受理）
-            onChange.invoke(null, inst, Boolean.FALSE,
+            entry.invoke(null, inst, Boolean.FALSE,
                     MediaStore.Images.Media.getContentUri("external"));
-            onChange.invoke(null, inst, Boolean.FALSE,
+            entry.invoke(null, inst, Boolean.FALSE,
                     MediaStore.Video.Media.getContentUri("external"));
         } catch (Throwable t) {
             // #ifdef DEBUG
-            if (BuildConfig.DEBUG) {
-                Debug.d(TAG, "SYNC-DRIVE 反射驱动失败: " + t);
+            if (BuildConfig.DEBUG && !sSyncWarned) {
+                sSyncWarned = true;
+                Debug.d(TAG, "SYNC-DRIVE 反射驱动失败(只报一次): " + t);
             }
             // #endif
         }
