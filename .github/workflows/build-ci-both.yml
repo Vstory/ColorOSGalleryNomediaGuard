@@ -389,7 +389,8 @@ jobs:
 
               # ③ 入口类必须真在 dex 里，且与 java_init.list 写的名字一致。
               #    LSPosed 按 java_init.list 的名字反射加载 ⇒ 名字对不上（或裁剪/改名）时模块**静默
-              #    不生效**。release 走了 R8 ⇒ 这条是唯一能拦住「proguard-rules 漏 keep」的地方。
+              #    不生效**。release 走 R8（minifyEnabled=true）⇒ 这条拦的是「入口类被改名/裁掉」，
+              #    「override 的回调方法被改名」由紧随其后的 ③b 拦 —— 两者互不覆盖。
               ENTRY="$(unzip -p "$APK" META-INF/xposed/java_init.list | grep -vE '^[[:space:]]*#' | grep -vE '^[[:space:]]*$' | head -1 | tr -d '[:space:]')"
               [ -n "$ENTRY" ] || { echo "::error::$NAME 的 java_init.list 里没有入口类"; exit 1; }
               ENTRY_DESC="L$(printf '%s' "$ENTRY" | tr '.' '/');"
@@ -399,6 +400,19 @@ jobs:
               done
               [ "$FOUND" -eq 1 ] || { echo "::error::$NAME 的入口类 $ENTRY（$ENTRY_DESC）不在任何 dex 里 —— 被裁剪或改名，模块不会加载"; exit 1; }
               echo "  ✅ 入口类在 dex 中：$ENTRY"
+
+              # ③b 入口类 override 的框架回调方法名必须留在 dex 里，与 ③ 是**两条独立的门禁**：
+              #    保了类名不等于保了方法名。api.jar 是 compileOnly（不进 APK），R8 按库桩解析父类时
+              #    会把 override 当「内部实现」改名 ⇒ 模块加载成功、框架回调全部落空，日志里一点征兆都没有。
+              #    名单按 MainHook 实际 override 的四个回调固定（本项目无 onSystemServerStarting）。
+              for CB in onModuleLoaded onPackageReady onHotReloading onHotReloaded; do
+                HIT=0
+                for d in $(unzip -l "$APK" | awk '$4 ~ /^classes[0-9]*\.dex$/ {print $4}'); do
+                  if unzip -p "$APK" "$d" | grep -qaF "$CB"; then HIT=1; break; fi
+                done
+                [ "$HIT" -eq 1 ] || { echo "::error::$NAME 的 $CB 不在任何 dex 里 —— 框架回调被 R8 改名/裁掉，模块会静默不生效"; exit 1; }
+              done
+              echo "  ✅ 四个框架回调方法名在 dex 中：onModuleLoaded / onPackageReady / onHotReloading / onHotReloaded"
             fi
 
             BADGING="$("$AAPT2" dump badging "$APK" 2>/dev/null || true)"
@@ -531,7 +545,7 @@ jobs:
           # 富脚注由 workflow 拼（页面语义因项目而异）；脚本自带的部分见其 FOOTER_EXTRA 说明。
           FOOTER_EXTRA="$(
             echo "- 各包共用同一把固定钥（${SIGN_SCHEMES:-未读取到}），可互相覆盖安装。"
-            echo "- debug 包带 debuggable 与最全日志（由 \`BuildConfig.DEBUG\` 在编译期决定），排障优先用它；release 包与正式发布同构建参数（\`minifyEnabled=false\`，未混淆），行为一致。"
+            echo "- debug 包带 debuggable 与最全日志（由 \`BuildConfig.DEBUG\` 在编译期决定），排障优先用它；release 包与正式发布同构建参数（\`minifyEnabled=true\`，已裁剪混淆，体积更小），行为一致。"
             echo "- 作用域 \`${SCOPE:-未读取到}\` 已在 \`META-INF/xposed/scope.list\` 静态声明，LSPosed 里无需手动勾选。"
           )" \
           "$REFRESH_SCRIPT"

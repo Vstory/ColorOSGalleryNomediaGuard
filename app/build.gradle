@@ -55,7 +55,11 @@ android {
             debuggable = true
         }
         release {
-            minifyEnabled = false
+            // 开 R8（release 未混淆过 ⇒ v1.3.4 起才真正裁剪）。规则与取舍见 app/proguard-rules.pro；
+            // 入口类名与四个框架回调方法名由 CI 的 Verify APK ③/③b 在产物上断言 —— 这两层都是
+            // 「构建绿、装了不生效」的静默失败，不能只看规则写没写。
+            minifyEnabled = true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
             debuggable = false
         }
     }
