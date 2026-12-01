@@ -21,13 +21,17 @@ import java.util.function.Consumer;
  * （返回类型 / 参数类型 / static 与否）。因此**形状校验始终是硬防线**：宿主升级后类名、方法名、形状
  * 任一变，校验就失败并重建，不存在「按旧缓存 hook 到错方法」的路径。
  *
- * <p><b>落点为什么是宿主自己的 files 目录</b>：libxposed 的两条框架通道在注入进程里都是只读 ——
+ * <p><b>落点为什么是宿主的 {@code Android/media/<包名>}</b>：这个目录无需任何权限（本应用自己的
+ * app-specific 外部目录，targetSdk≥30 时 FUSE 按包名+uid 放行），而且用户用文件管理器**不需要 root**
+ * 就能看到、甚至可以手改；{@code Android/data} 与 {@code Android/obb} 自 Android 11 起是受限路径，
+ * 第三方应用连读都不行。路径一律由系统拼（{@code getExternalMediaDirs()}），不写死。
+ * 外部存储不可用时兜底回宿主 {@code files/}。
+ *
+ * <p><b>为什么不用框架的 remote preferences</b>：libxposed 的两条框架通道在注入进程里都是只读 ——
  * {@code getRemotePreferences} 的 javadoc 写明 "read-only in hooked apps"，LSPosed 的
  * {@code LSPosedRemotePreferences#edit()} 直接抛 {@code UnsupportedOperationException("Read only
  * implementation")}；{@code openRemoteFile} 同样以只读打开。官方模式是「模块 App 进程写、hook 进程读」，
- * 而本模块只有 java_init.list 的 hook 入口、没有 App 进程，所以框架通道只能当读用；解析结果要跨冷启复用，
- * 只能用注入进程本来就有权限的地方 —— 宿主自己的 {@code files/}（同 uid，不碰宿主 SharedPreferences，
- * 少一个 xml，也不会与宿主的键冲突）。
+ * 而本模块只有 java_init.list 的 hook 入口、没有 App 进程，所以框架通道只能当读用。
  *
  * <p>版本戳（宿主 versionCode + 宿主 lastUpdateTime + 模块 versionCode + 规则 generation）只是省掉
  * 一次无效加载的优化：拿不到宿主包信息时戳退化为 {@code 0:0} 并退化为纯内存缓存，正确性不受影响。
@@ -75,25 +79,31 @@ public final class HookInfo {
     }
 
     /**
-     * @param hostPackage 宿主包名：既用来定位宿主 {@code files/}，也用来取版本戳
+     * @param hostPackage 宿主包名：既用来定位宿主的 media / files 目录，也用来取版本戳
      */
     public static HookInfo load(String hostPackage, Consumer<String> log) {
         PackageInfo host = hostPackageInfo(hostPackage);
-        File file = null;
+        File dir = null;
         String stamp = "host=0:0;module=" + BuildConfig.VERSION_CODE + ";rules=" + RULES_GENERATION;
         if (host == null) {
             log.accept("[cache] 拿不到宿主包信息，本次不落盘（解析结果仍可用）");
         } else {
             stamp = "host=" + host.versionCode + ":" + host.lastUpdateTime
                     + ";module=" + BuildConfig.VERSION_CODE + ";rules=" + RULES_GENERATION;
-            File dir = new File(host.applicationInfo.dataDir, "files");
-            if (dir.isDirectory() || dir.mkdirs()) {
-                file = new File(dir, FILE_NAME);
+            dir = mediaDir(hostPackage);
+            if (dir != null) {
+                log.accept("[cache] 落点=media:" + dir.getPath());
             } else {
-                log.accept("[cache] 宿主 files 目录不可用，本次不落盘（解析结果仍可用）");
+                File fallback = new File(host.applicationInfo.dataDir, "files");
+                if (fallback.isDirectory() || fallback.mkdirs()) {
+                    dir = fallback;
+                    log.accept("[cache] 落点=internal:" + dir.getPath());
+                } else {
+                    log.accept("[cache] media 与内部 files 都不可用，本次不落盘（解析结果仍可用）");
+                }
             }
         }
-        return new HookInfo(file, stamp, log);
+        return new HookInfo(dir == null ? null : new File(dir, FILE_NAME), stamp, log);
     }
 
     /** 缓存的落点（{@code 类名#方法名}），未命中给 null。 */
@@ -131,6 +141,48 @@ public final class HookInfo {
     }
 
     /**
+     * 宿主的 {@code Android/media/<包名>}。目录不存在时让系统现建（app-specific 外部目录允许应用自建），
+     * 建不出来就当不可用 —— 外部存储没挂载时 {@code getExternalMediaDirs()} 会给空数组。
+     */
+    private static File mediaDir(String hostPackage) {
+        try {
+            Context host = hostContext(hostPackage);
+            if (host == null) {
+                return null;
+            }
+            File[] dirs = host.getExternalMediaDirs();
+            if (dirs == null || dirs.length == 0 || dirs[0] == null) {
+                return null;
+            }
+            File dir = dirs[0];
+            return dir.isDirectory() || dir.mkdirs() ? dir : null;
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /**
+     * 宿主 Context：{@code onPackageReady} 早于 Application 创建，{@code currentApplication()} 常为 null，
+     * 退用 {@code getSystemContext()} 包一层 {@code createPackageContext} —— 后者的包名仍是宿主包名，
+     * {@code getExternalMediaDirs()} 因而指向宿主的 media 目录。
+     */
+    private static Context hostContext(String hostPackage) throws Exception {
+        Class<?> activityThread = Class.forName("android.app.ActivityThread");
+        Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
+        Object app = activityThread.getMethod("currentApplication").invoke(null);
+        if (app instanceof Context) {
+            return (Context) app;
+        }
+        Context system = systemContext(activityThread, thread);
+        return system == null ? null : system.createPackageContext(hostPackage, 0);
+    }
+
+    private static Context systemContext(Class<?> activityThread, Object thread) throws Exception {
+        Object context = activityThread.getMethod("getSystemContext").invoke(thread);
+        return context instanceof Context ? (Context) context : null;
+    }
+
+    /**
      * 宿主 {@link PackageInfo}（版本戳 + dataDir 一次拿齐）。
      *
      * <p>只能走反射拿 context：libxposed 的 {@code PackageReadyParam} 只给 ClassLoader，而
@@ -141,11 +193,11 @@ public final class HookInfo {
         try {
             Class<?> activityThread = Class.forName("android.app.ActivityThread");
             Object thread = activityThread.getMethod("currentActivityThread").invoke(null);
-            Object context = activityThread.getMethod("getSystemContext").invoke(thread);
-            if (!(context instanceof Context)) {
+            Context context = systemContext(activityThread, thread);
+            if (context == null) {
                 return null;
             }
-            return ((Context) context).getPackageManager().getPackageInfo(hostPackage, 0);
+            return context.getPackageManager().getPackageInfo(hostPackage, 0);
         } catch (Throwable e) {
             return null;
         }
