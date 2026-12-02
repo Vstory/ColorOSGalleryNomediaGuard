@@ -29,6 +29,7 @@ on:
       - '**.md'
       - 'LICENSE'
       - '.gitignore'
+      - 'licenses/**'
   workflow_dispatch:
     inputs:
       variant:
