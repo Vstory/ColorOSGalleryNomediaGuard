@@ -239,13 +239,13 @@ jobs:
           echo "单测：${total} 条"
           [ "$total" -ge 1 ] || { echo "::error::单测 0 条 —— 测试类没编进 testDebugUnitTest"; exit 1; }
 
-      # 正式版**不注入** -PciVersionSuffix：versionName 保持干净的 <版本>，否则用户装的包
-      #   在系统里显示成 `1.3.4+ci-release.xxxx`，形同测试包。
+      # 正式版**也注入** `-PciVersionSuffix="ci-release.<短号>"`：装的包要能追溯到构建所用的提交。
+      #   格式与 CI 渠道的 `ci-<变体>.<短号>` 一致；两条渠道的包靠文件名区分，不靠 versionName。
       - name: Gradle build
         run: |
           set -euo pipefail
           chmod +x gradlew
-          ./gradlew --no-daemon :app:assembleRelease
+          ./gradlew --no-daemon :app:assembleRelease -PciVersionSuffix="ci-release.${SHORT}"
           ls -la app/build/outputs/apk/release/ || true
 
       - name: Rename APK and assert naming rule

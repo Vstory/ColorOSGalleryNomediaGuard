@@ -7,7 +7,7 @@
 # 环境变量：
 #   ANDROID_SDK_ROOT / MODULE_KIND / EXPECT_TARGET_API / EXPECTED_CERT_SHA256
 #   VER / CODE           两条渠道都要
-#   SHORT                channel=ci 要（拼 +ci-<变体>.<短号>）
+#   SHORT                两条渠道都要（ci 拼 +ci-<变体>.<短号>，release 拼 +ci-release.<短号>）
 # 产出（写 $GITHUB_ENV，供页脚与正文用）：SCOPE / CERT_SHA256 / SIGN_SCHEMES
 # ══════════════════════════════════════════════════════════════════════════════
 set -euo pipefail
@@ -31,7 +31,7 @@ esac
 : "${EXPECTED_CERT_SHA256:?未设置 EXPECTED_CERT_SHA256}"
 : "${VER:?未设置 VER}"
 : "${CODE:?未设置 CODE}"
-if [ "$CHANNEL" = ci ]; then : "${SHORT:?channel=ci 需要 SHORT}"; fi
+if [ "$CHANNEL" = ci ]; then : "${SHORT:?channel=ci 需要 SHORT}"; else : "${SHORT:?channel=release 需要 SHORT}"; fi
 if [ "${MODULE_KIND:-xposed}" = xposed ]; then : "${EXPECT_TARGET_API:?未设置 EXPECT_TARGET_API}"; fi
 
 SCRIPT_DIR="$(cd -- "$(dirname -- "$0")" && pwd)"
@@ -118,12 +118,13 @@ for APK in "${APKS[@]}"; do
   # ⚠️ 本步骤每个 `VAR="$(... | grep ...)"` 都带 `|| true`：grep 无匹配时返回 1，在
   #    `bash -e` 下会让赋值语句整体失败 ⇒ 脚本**静默**退出（日志里只剩 "Process
   #    completed with exit code 1."，看不出是哪条断言挂了）。故一律「先抓、再显式判空报错」。
-  # ④ 版本号必须与源码一致：ci 渠道额外带 `+ci-<变体>.<短号>` 构建元数据段；
-  #    正式版必须**不带**任何后缀 —— 带了说明构建被注入了 ci 后缀（发出去的版本名会污染）。
+  # ④ 版本号必须与源码一致：两条渠道都带构建元数据段 —— ci 是 `+ci-<变体>.<短号>`，
+  #    正式版是 `+ci-release.<短号>`。后缀缺失或不符 ⇒ 构建没注入 -PciVersionSuffix，
+  #    装的包追溯不到是哪个提交构建的。
   if [ "$CHANNEL" = ci ]; then
     EXPECT_VN="${VER}+ci-${VAR}.${SHORT}"
   else
-    EXPECT_VN="$VER"
+    EXPECT_VN="${VER}+ci-release.${SHORT}"
   fi
   PKG_LINE="$(printf '%s' "$BADGING" | grep -m1 "^package:" || true)"
   [ -n "$PKG_LINE" ] || { echo "::error::$NAME 读不到 badging 的 package 行"; exit 1; }

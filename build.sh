@@ -46,8 +46,10 @@ GRADLE_ARGS=()
 AAPT2=/workspace/tools/android-sdk/build-tools/37.0.0/aapt2
 [ -x "$AAPT2" ] && GRADLE_ARGS+=("-Pandroid.aapt2FromMavenOverride=$AAPT2")
 
-echo "▶ gradlew :app:assembleRelease ${QUIET} ..."
-./gradlew :app:assembleRelease --console=plain $QUIET ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
+# 本地包与 CI 包同格式（+ci-release.<短号>），否则本地验不出装的是哪个提交的构建
+SHORT="$(git rev-parse --short=8 HEAD 2>/dev/null || echo local000)"
+echo "▶ gradlew :app:assembleRelease ${QUIET} (+ci-release.${SHORT}) ..."
+./gradlew :app:assembleRelease --console=plain $QUIET -PciVersionSuffix="ci-release.${SHORT}" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}
 
 APK="app/build/outputs/apk/release/app-release.apk"
 [ -f "$APK" ] || { echo "❌ 构建产物缺失"; exit 1; }
