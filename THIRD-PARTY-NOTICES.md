@@ -15,8 +15,11 @@
 
 - 来源：https://github.com/LuckyPray/DexKit
 - 版本：2.3.1（`org.luckypray:dexkit`）
-- 许可证：LGPL-3.0 或 Apache-2.0（双许可，本项目按 Apache-2.0 使用）
-- 用途：运行时解析宿主 dex，按方法形状定位被混淆的 hook 目标；`libdexkit.so` 随包分发（arm64-v8a / armeabi-v7a）
+- 版权：Copyright © LuckyPray
+- 许可证：**按目录分授权，不是任选其一** —— 除 `Core/` 外的 Java API 部分为 Apache-2.0；`Core/` 目录（C++ dex 解析核心）为 LGPL-3.0。上游 `README` 的 License 段与 Maven pom 里的两条 `<license>` 记录的都是这件事（根 `LICENSE` = Apache-2.0，`Core/LICENSE` = LGPL-3.0）
+- 随包内容：`libdexkit.so`（arm64-v8a / armeabi-v7a）由 `Core/` 编译而来，**按 LGPL-3.0 分发**
+- 用途：运行时解析宿主 dex，按方法形状定位被混淆的 hook 目标
+- LGPL-3.0 义务的履行方式：该库以独立共享库形式随包，接收者可用同 ABI 的自建版本替换（无需改动本项目其余部分）；对应源码见上游仓库 `Core/` 目录，许可证全文见 https://www.gnu.org/licenses/lgpl-3.0.html
 
 ### libxposed api
 
@@ -36,4 +39,6 @@
 
 ## 许可证兼容性
 
-Apache-2.0 与 GPL-3.0 兼容（可组合作品整体按 GPL-3.0 分发）；LGPL-3.0 明确允许改用 GPL-3.0 条款再分发。本项目对 DexKit 按 Apache-2.0 条款使用。
+- **LGPL-3.0 与 GPL-3.0**：LGPL 的存在目的就是允许把库链接进 GPL-3.0 程序，故「项目整体按 GPL-3.0 发布、包内含 LGPL-3.0 的 `libdexkit.so`」是标准用法，不需要把本项目当作 LGPL 作品；随包保留 DexKit 的版权与许可证声明、并允许替换该共享库即可。
+- **Apache-2.0 与 GPL-3.0**：两者兼容，组合作品整体按 GPL-3.0 分发。
+- **EPL-1.0（JUnit）**：仅构建期使用、不进包，不触发分发义务。
