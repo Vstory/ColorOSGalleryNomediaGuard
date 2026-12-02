@@ -20,7 +20,7 @@
 
 ## 版本
 
-- 当前版本：`v1.3.0`（versionCode 13）
+- 当前版本：`v1.3.5`（versionCode 18）
 - Xposed API：api102（libxposed）
 - minSdk 26（Android 8.0）/ targetSdk 37
 
@@ -44,4 +44,4 @@
 
 ## 许可证
 
-本项目基于 [GPL-3.0](LICENSE) 协议开源。
+本项目基于 [GPL-3.0](LICENSE) 协议开源。随包分发的第三方组件及其许可证见 [THIRD-PARTY-NOTICES.md](THIRD-PARTY-NOTICES.md)。
