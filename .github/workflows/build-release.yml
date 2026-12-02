@@ -173,7 +173,21 @@ jobs:
           NOTES="${NOTES_DIR}/v${VER}.${CODE}.md"
           [ -s "$NOTES" ] || { echo "::error::缺正文文件 ${NOTES} —— 正式版不自动生成正文"; exit 1; }
 
-          APK_NAME="${PREFIX}.${VER}.${CODE}.release.apk"
+          # 正文只写更新日志。下载链接一写就把资产名抄成了第二处真相，
+          #   改名即 404（v1.3.4/v1.3.5 两页都栽在这上面），而用户本来就到资源页下载。
+          if grep -qiF -e '.apk' -e 'releases/download' "$NOTES"; then
+            echo "::error::${NOTES} 出现下载链接或 .apk 文件名 —— 正文不写下载段，用户从资源页自行下载"
+            grep -niF -e '.apk' -e 'releases/download' "$NOTES" || true
+            exit 1
+          fi
+
+          # 命名与 CI 产物同构（只少时间戳段）：<前缀>_<版本名>.<码>_ci-release_<短哈希>.apk
+          #   哈希进名字 = 同步到模块仓库时能从资产名直接还原 versionName 与目标 tag，
+          #   不必下 APK 解析 manifest，也不依赖本地有源仓库的 git 历史。
+          APK_NAME="${PREFIX}_${VER}.${CODE}_ci-release_${{ steps.info.outputs.short }}.apk"
+          RE_APK_NEW='^[A-Za-z0-9._-]+_[0-9]+(\.[0-9]+)+_ci-release_[0-9a-f]{8}\.apk$'
+          [[ "$APK_NAME" =~ $RE_APK_NEW ]] \
+            || { echo "::error::产物名不合规范（应为 <前缀>_<版本名>.<码>_ci-release_<8位哈希>.apk）：$APK_NAME"; exit 1; }
 
           {
             echo "tag=${TAG}"
